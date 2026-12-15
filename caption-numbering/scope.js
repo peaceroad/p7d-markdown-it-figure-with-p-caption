@@ -1,3 +1,4 @@
+import { readCaptionField } from './frontmatter.js'
 import { isCaptionLabelBoundary } from 'p7d-markdown-it-p-captions'
 import {
   createScopedNumberingContext,
@@ -190,7 +191,9 @@ const getFrontmatterNumberingOverride = (env) => {
   const hasNested = hasOwnOption(frontmatter, frontmatterNumberingKey)
   const hasDottedScope = hasOwnOption(frontmatter, frontmatterNumberingScopeKey)
   const hasDottedSeparator = hasOwnOption(frontmatter, frontmatterNumberingSeparatorKey)
-  if (!hasNested && !hasDottedScope && !hasDottedSeparator) return null
+  const scope = readCaptionField(frontmatter, 'scope')
+  const separator = readCaptionField(frontmatter, 'separator')
+  if (!hasNested && !hasDottedScope && !hasDottedSeparator && scope === undefined && separator === undefined) return null
   const value = hasNested ? frontmatter[frontmatterNumberingKey] : null
   const optionName = `env.frontmatter["${frontmatterNumberingKey}"]`
   if (hasNested && (!value || typeof value !== 'object' || Array.isArray(value))) {
@@ -206,30 +209,18 @@ const getFrontmatterNumberingOverride = (env) => {
     }
   }
   const normalized = {}
-  if (hasNested && hasOwnOption(value, 'scope')) {
-    if (hasDottedScope) {
-      throw new TypeError(`${optionName}.scope is defined more than once.`)
+  for (const [field, current, dotted, normalize] of [
+    ['scope', scope, hasDottedScope, normalizeNumberingScopeMode],
+    ['separator', separator, hasDottedSeparator, normalizeNumberingSeparator],
+  ]) {
+    const nested = hasNested && hasOwnOption(value, field)
+    if (Number(nested) + Number(dotted) + Number(current !== undefined) > 1) {
+      throw new TypeError(optionName + '.' + field + ' is defined more than once.')
     }
-    normalized.scope = normalizeNumberingScopeMode(value.scope, `${optionName}.scope`)
-  } else if (hasDottedScope) {
-    normalized.scope = normalizeNumberingScopeMode(
-      frontmatter[frontmatterNumberingScopeKey],
-      `env.frontmatter["${frontmatterNumberingScopeKey}"]`,
-    )
-  }
-  if (hasNested && hasOwnOption(value, 'separator')) {
-    if (hasDottedSeparator) {
-      throw new TypeError(`${optionName}.separator is defined more than once.`)
+    if (current !== undefined) normalized[field] = normalize(current, 'caption.label.' + field)
+    else if (nested || dotted) {
+      normalized[field] = normalize(nested ? value[field] : frontmatter[frontmatterNumberingKey + '.' + field], optionName + '.' + field)
     }
-    normalized.separator = normalizeNumberingSeparator(
-      value.separator,
-      `${optionName}.separator`,
-    )
-  } else if (hasDottedSeparator) {
-    normalized.separator = normalizeNumberingSeparator(
-      frontmatter[frontmatterNumberingSeparatorKey],
-      `env.frontmatter["${frontmatterNumberingSeparatorKey}"]`,
-    )
   }
   return normalized
 }

@@ -213,3 +213,16 @@ This subpath intentionally does not expose figure-candidate detection, wrapping,
 
 For complete rendered samples and configuration variations, see
 [Complete conversion and option examples](examples.md).
+
+## Per-document caption settings
+
+When the host supplies parsed YAML in `env.frontmatter`, these optional keys apply to one render:
+
+```yaml
+caption.source: alt
+caption.label.number: [img, table]
+caption.label.scope: auto
+caption.label.separator: "-"
+```
+
+`caption.source` selects unlabelled image alt text or the image title (`alt` or `title`) as a fallback caption. Explicit caption paragraphs and labelled attributes retain their usual precedence. `caption.label.number` selects `img`, `table`, or both. Omitted fields use the host settings. Scope (`auto` or `document`) and separator (`.` or `-`) customize numbering when it is enabled. Nested YAML mappings are also accepted. Existing `figure-caption-numbering.scope` and `.separator` settings continue to work. Define each field only once across dotted, nested and legacy spellings.

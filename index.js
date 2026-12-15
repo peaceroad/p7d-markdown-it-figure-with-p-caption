@@ -1,3 +1,4 @@
+import { readCaptionField } from './caption-numbering/frontmatter.js'
 import {
   analyzeCaptionParagraph,
   analyzeCaptionStart,
@@ -336,6 +337,52 @@ const parseImageAttrs = (raw) => {
     attrs.push([name, unquoteAttrValue(entry.slice(equalIndex + 1))])
   }
   return attrs
+}
+
+const configureNumbering = (opt, targets) => {
+  opt.autoLabelNumberSets = normalizeAutoLabelNumberSets(targets)
+  const enabledNumberingMarks = getEnabledCaptionNumberingMarks(opt.autoLabelNumberSets, opt)
+  opt.normalizedAutoLabelNumberPolicy = enabledNumberingMarks.length === 0 &&
+    opt.autoLabelNumberPolicy === undefined
+    ? null
+    : normalizeFigureCaptionNumberingPolicy(opt.autoLabelNumberPolicy)
+  opt.captionNumberingPolicy = createFigureCaptionNumberingPolicy(
+    enabledNumberingMarks,
+    opt.normalizedAutoLabelNumberPolicy,
+    opt.markRegState,
+  )
+  opt.unscopedNumberingContext = opt.captionNumberingPolicy && opt.normalizedAutoLabelNumberPolicy
+    ? createUnscopedNumberingContext(
+      getFigureCaptionNumberingPolicyState(opt.normalizedAutoLabelNumberPolicy).separator,
+    )
+    : null
+}
+
+const documentOptions = (base, meta) => {
+  const source = readCaptionField(meta, 'source')
+  const number = readCaptionField(meta, 'number')
+  if (source === undefined && number === undefined) return base
+  const opt = { ...base }
+  if (source !== undefined) {
+    if (source !== 'alt' && source !== 'title') throw new TypeError('caption.source must be alt or title.')
+    opt.autoAltCaption = source === 'alt'
+    opt.autoTitleCaption = source === 'title'
+    opt.shouldResolvePreferredLanguages = needsPreferredLanguagesResolution(opt)
+  }
+  if (number !== undefined) {
+    const targets = Array.isArray(number) ? number : [number]
+    if (!targets.length || targets.length > 2 || targets.some(mark => mark !== 'img' && mark !== 'table') ||
+        (targets.length === 2 && targets[0] === targets[1])) {
+      throw new TypeError('caption.label.number must specify img, table, or both once.')
+    }
+    // Presets may hide unnumbered labels. Retain the explicitly requested targets.
+    if (opt.removeUnnumberedLabel) {
+      const keep = Array.isArray(opt.removeUnnumberedLabelExceptMarks) ? opt.removeUnnumberedLabelExceptMarks : []
+      opt.removeUnnumberedLabelExceptMarks = [...keep, ...targets]
+    }
+    configureNumbering(opt, targets)
+  }
+  return opt
 }
 
 const getEnabledCaptionNumberingMarks = (sets, opt) => {
@@ -1798,22 +1845,7 @@ const mditFigureWithPCaption = (md, option) => {
     : opt.autoLabelNumber
       ? ['img', 'table']
       : []
-  opt.autoLabelNumberSets = normalizeAutoLabelNumberSets(requestedAutoLabelNumberSets)
-  const enabledNumberingMarks = getEnabledCaptionNumberingMarks(opt.autoLabelNumberSets, opt)
-  opt.normalizedAutoLabelNumberPolicy = enabledNumberingMarks.length === 0 &&
-    opt.autoLabelNumberPolicy === undefined
-    ? null
-    : normalizeFigureCaptionNumberingPolicy(opt.autoLabelNumberPolicy)
-  opt.captionNumberingPolicy = createFigureCaptionNumberingPolicy(
-    enabledNumberingMarks,
-    opt.normalizedAutoLabelNumberPolicy,
-    opt.markRegState,
-  )
-  opt.unscopedNumberingContext = opt.captionNumberingPolicy && opt.normalizedAutoLabelNumberPolicy
-    ? createUnscopedNumberingContext(
-      getFigureCaptionNumberingPolicyState(opt.normalizedAutoLabelNumberPolicy).separator,
-    )
-    : null
+  configureNumbering(opt, requestedAutoLabelNumberSets)
   const classPrefix = buildClassPrefix(opt.classPrefix)
   opt.figureClassPrefix = classPrefix
   opt.captionClassPrefix = classPrefix
@@ -1860,7 +1892,7 @@ const mditFigureWithPCaption = (md, option) => {
       const env = state.env || (state.env = {})
       resetFigureNotesDiagnostics(env)
     }
-    figureWithCaption(state, opt)
+    figureWithCaption(state, documentOptions(opt, state.env?.frontmatter))
   })
   Object.defineProperty(md, installedKey, {
     value: true,

@@ -269,7 +269,7 @@ runTest('numbering option precedence and setup', () => {
     },
   })
   mdit({ html: true }).use(mdFigureWithPCaption).render(defaultScopedSource, disabledEnv)
-  assert.strictEqual(disabledFrontmatterReads, 0)
+  assert.strictEqual(disabledFrontmatterReads, 1)
 
   const copiedSets = ['code']
   const copiedMd = mdit({ html: true }).use(mdFigureWithPCaption, { autoLabelNumberSets: copiedSets })
@@ -807,6 +807,23 @@ runTest('advanced numbering option validation', () => {
     () => createScopedMd({ sources: [] }, ':'),
     /separator/,
   )
+})
+
+runTest('document caption source and targets override this render only', () => {
+  const md = mdit().use(mdFigureWithPCaption)
+  const image = '![Plain](a.png "Example")'
+  const bare = md.render(image)
+  const meta = { title: 'Chapter 2. Example', 'caption.source': 'title',
+    'caption.label.number': ['img', 'table'], 'caption.label.separator': '-' }
+  const html = md.render(image, { frontmatter: meta })
+  assert.match(html, /<figcaption>/)
+  assert.match(html, /2-1/)
+  assert.match(html, /Example<\/figcaption>/)
+  const nested = { caption: { source: 'alt', label: { number: 'img', scope: 'document' } } }
+  assert.match(md.render(image, { frontmatter: nested }), /Plain<\/figcaption>/)
+  assert.strictEqual(md.render(image), bare)
+  assert.throws(() => md.render(image, { frontmatter: { ...meta, 'figure-caption-numbering.separator': '.' } }), /more than once/)
+  assert.throws(() => md.render(image, { frontmatter: { 'caption.label.number': ['img', 'img'] } }), /caption.label.number/)
 })
 
 if (pass) {

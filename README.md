@@ -410,6 +410,8 @@ import {
 } from '@peaceroad/markdown-it-figure-with-p-caption/caption-numbering.js'
 ```
 
+Hosts that pass parsed YAML can use [per-document caption settings](docs/numbering.md#per-document-caption-settings), including `caption.source` and `caption.label.number`.
+
 See the [caption-numbering integration API reference](docs/numbering.md#caption-numbering-integration-api).
 The public API intentionally does not expose figure-candidate detection,
 wrapping, token mutation, or source editing.
