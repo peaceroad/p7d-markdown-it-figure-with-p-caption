@@ -879,6 +879,44 @@ try {
   console.log('ja-only (en caption):', figureLanguageEnHtmlFromJa)
 }
 
+// Generated captions have a restricted inline grammar. Ordinary paragraphs
+// and explicit captions keep the host's link and image rules.
+{
+  const options = { autoCaptionInlineMarkdown: true, autoLabelNumber: true }
+  const rich = mdit({ html: true, linkify: true }).use(mdFigureWithPCaption, options)
+  const noHtml = mdit().use(mdFigureWithPCaption, options)
+  const plain = mdit({ html: true }).use(mdFigureWithPCaption)
+  const body = '`<tag>` **bold** *italic* <br> <a href="dummy.html">link</a>'
+  for (const source of [
+    '![図　' + body + '](dummy.png)',
+    '![Dummy](dummy.png \'図　' + body + '\')',
+  ]) {
+    assert.ok(plain.render(source).includes('`&lt;tag&gt;` **bold** *italic* &lt;br&gt;'))
+    const output = rich.render(source)
+    assert.ok(output.includes('>図1<span'))
+    assert.ok(output.includes('<code>&lt;tag&gt;</code> <strong>bold</strong> <em>italic</em> <br> <a href="dummy.html">link</a>'))
+    assert.ok(noHtml.render(source).includes('&lt;br&gt; &lt;a href=&quot;dummy.html&quot;&gt;link&lt;/a&gt;'))
+  }
+  const literal = '[text](dummy.html) ![nested](nested.png) [text][ref] https://example.com'
+  for (const source of ['![Figure. ' + literal + '](dummy.png)', '![Dummy](dummy.png "Figure. ' + literal + '")']) {
+    const output = rich.render(source + '\n\n[ref]: dummy.html')
+    assert.ok(output.includes(literal + '</figcaption>'))
+    assert.strictEqual(output.match(/<img /g).length, 1)
+    assert.ok(!output.includes('alt="nested"'))
+  }
+  const image = '![`alt`](dummy.png "**title**")'
+  assert.ok(rich.render(image, { frontmatter: { 'caption.source': 'alt' } }).includes('<code>alt</code>'))
+  assert.ok(rich.render(image, { frontmatter: { 'caption.source': 'title' } }).includes('<strong>title</strong>'))
+  assert.ok(!rich.render(image).includes('<figcaption>'))
+  assert.ok(rich.render(image + '\n\nFigure. [text](dummy.html)').includes('<a href="dummy.html">text</a>'))
+  const escaped = rich.render('![Dummy](dummy.png "図&#12288;&lt;em&gt; &#96;literal&#96; \\*plain\\* `ok`")')
+  assert.ok(escaped.includes('&lt;em&gt; `literal` *plain* <code>ok</code>'))
+  assert.ok(rich.render('![Dummy](dummy.png "Figure. <a href=\\"dummy.html\\">link</a>")').includes('<a href="dummy.html">link</a>'))
+  assert.ok(rich.render('![Figure. ``a`b`` and `open](dummy.png)').includes('<code>a`b</code> and `open'))
+  assert.ok(rich.render('![Dummy][ref]\n\n[ref]: dummy.png "Figure. &lt;em&gt; `text`"').includes('&lt;em&gt; `text`'))
+  assert.throws(() => mdit().use(mdFigureWithPCaption, { autoCaptionInlineMarkdown: 'false' }), /autoCaptionInlineMarkdown/)
+}
+
 if (pass) {
   console.log('Passed all test.')
 } else {

@@ -32,6 +32,7 @@ const setups = Object.freeze({
   'custom-style': () => createMarkdownIt({ classPrefix: 'custom' }),
   'auto-alt': () => createMarkdownIt({ autoAltCaption: true }),
   'auto-title': () => createMarkdownIt({ autoTitleCaption: true }),
+  'auto-inline': () => createMarkdownIt({ autoCaptionInlineMarkdown: true }),
   'role-doc-example': () => createMarkdownIt(
     { roleDocExample: true },
     [mditRendererFence],

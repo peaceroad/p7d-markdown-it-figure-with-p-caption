@@ -471,24 +471,21 @@ const removeTokenAttr = (token, attrName) => {
   }
 }
 
-const clearImageAltAttr = (token) => {
+const clearImageAltAttr = (token, inlineMarkdown) => {
   if (!token) return
   setTokenAttr(token, 'alt', '')
   token.content = ''
   if (token.children) {
     for (let i = 0; i < token.children.length; i++) {
-      token.children[i].content = ''
+      const child = token.children[i]
+      child.content = ''
+      // The renderer reads nested image children when computing alt text.
+      if (inlineMarkdown && child.type === 'image') child.children = []
     }
   }
 }
 
-const clearImageTitleAttr = (token) => {
-  removeTokenAttr(token, 'title')
-}
-
-const getImageAltText = (token) => {
-  const alt = getTokenAttr(token, 'alt')
-  if (alt) return alt
+const getImageAltContent = (token) => {
   if (typeof token.content === 'string' && token.content !== '') return token.content
   if (token.children && token.children.length > 0) {
     let combined = ''
@@ -501,8 +498,6 @@ const getImageAltText = (token) => {
   return ''
 }
 
-const getImageTitleText = (token) => getTokenAttr(token, 'title')
-
 const getFallbackStringLabelJoint = (label) => {
   if (!label) return ''
   if (labelTrailingJointReg.test(label)) {
@@ -511,23 +506,13 @@ const getFallbackStringLabelJoint = (label) => {
   return asciiLabelReg.test(label) ? '. ' : '　'
 }
 
-const buildCaptionWithFallback = (text, fallbackOption, mark, markRegState, preferredLanguages) => {
-  const trimmedText = (text || '').trim()
-  if (!fallbackOption) return ''
-  if (!trimmedText) return ''
-  let label = ''
-  let generatedDefaults = null
+const buildCaptionWithFallback = (text, fallbackOption, markRegState, preferredLanguages) => {
   if (typeof fallbackOption === 'string') {
-    label = fallbackOption.trim()
-  } else if (fallbackOption === true) {
-    generatedDefaults = getGeneratedLabelDefaults(mark, trimmedText, markRegState, preferredLanguages)
-    label = generatedDefaults && generatedDefaults.label ? generatedDefaults.label : ''
+    const label = fallbackOption.trim()
+    return label + getFallbackStringLabelJoint(label) + text
   }
-  if (!label) return fallbackOption === true ? '' : trimmedText
-  if (generatedDefaults) {
-    return label + (generatedDefaults.joint || '') + (generatedDefaults.space || '') + trimmedText
-  }
-  return label + getFallbackStringLabelJoint(label) + trimmedText
+  const defaults = getGeneratedLabelDefaults('img', text, markRegState, preferredLanguages)
+  return defaults?.label ? defaults.label + (defaults.joint || '') + (defaults.space || '') + text : ''
 }
 
 const resolveCaptionPreferredLanguages = (captionState, opt) => {
@@ -549,7 +534,7 @@ const validateFallbackCaptionLabelOption = (optionName, fallbackOption, markRegS
     throw new TypeError(`${optionName} must be false, true, a string label, or null.`)
   }
   if (typeof fallbackOption !== 'string') return
-  const sampleCaption = buildCaptionWithFallback('caption', fallbackOption, 'img', markRegState, null)
+  const sampleCaption = buildCaptionWithFallback('caption', fallbackOption, markRegState, null)
   const analysis = analyzeCaptionStart(sampleCaption, {
     markRegState,
     preferredMark: 'img',
@@ -559,68 +544,107 @@ const validateFallbackCaptionLabelOption = (optionName, fallbackOption, markRegS
   }
 }
 
-const createAutoCaptionParagraph = (captionText, TokenConstructor) => {
+// markdown-it has already unescaped the title attribute. Recover its original
+// spelling so escaped punctuation and entities cannot turn into markup. The
+// first image's raw alt is known, even when it contains nested brackets.
+const getRawImageTitle = (detection, md, title) => {
+  const src = detection.inlineToken?.content
+  const alt = detection.imageToken.content
+  if (!src || typeof alt !== 'string' || !src.startsWith('![') ||
+      !src.startsWith(alt, 2) || !src.startsWith('](', alt.length + 2)) return null
+  const end = src.length
+  let pos = alt.length + 4
+  while (pos < end && /[ \t\n]/.test(src[pos])) pos++
+  const dest = md.helpers.parseLinkDestination(src, pos, end)
+  if (!dest.ok) return null
+  pos = dest.pos
+  while (pos < end && /[ \t\n]/.test(src[pos])) pos++
+  if (pos === dest.pos) return null
+  const parsed = md.helpers.parseLinkTitle(src, pos, end)
+  if (!parsed.ok || parsed.str !== title) return null
+  const raw = src.slice(pos + 1, parsed.pos - 1)
+  // Remove quoting for the outer title delimiter, including in code spans.
+  if (!raw.includes('\\')) return raw
+  return raw.replace(/\\(.)/g, (pair, char) => char === src[pos] || char === src[parsed.pos - 1] ? char : pair)
+}
+
+const createCaptionParser = (md) => {
+  const parser = new md.inline.constructor()
+  parser.ruler.enableOnly(['text', 'escape', 'backticks', 'emphasis', 'html_inline', 'entity'])
+  parser.ruler2.enableOnly(['balance_pairs', 'emphasis', 'fragments_join'])
+  return (pending, detection) => {
+    let source = pending.text
+    if (!pending.raw || !/[`*_<&\\]/.test(source)) return null
+    if (pending.source === 'title') {
+      const raw = getRawImageTitle(detection, md, pending.raw)
+      // Never interpret decoded reference or synthetic titles as source HTML.
+      if (raw === null) return null
+      if (raw !== pending.raw) source = source.slice(0, -pending.raw.trim().length) + raw.trim()
+    }
+    const children = []
+    parser.parse(source, md, {}, children)
+    // p-captions needs the whole label in the first token before text_join.
+    // Include escaped punctuation and entities without parsing them again.
+    const first = children[0]
+    if (!first || (first.type !== 'text' && first.type !== 'text_special')) return null
+    first.type = 'text'
+    let end = 1
+    while (end < children.length && (children[end].type === 'text' || children[end].type === 'text_special')) {
+      first.content += children[end++].content
+    }
+    if (end > 1) {
+      first.content = first.content.trimStart()
+      children.splice(1, end - 1)
+    }
+    return children
+  }
+}
+
+const createAutoCaptionParagraph = (pending, detection, opt, TokenConstructor) => {
+  const captionText = pending.text
   const paragraphOpen = new TokenConstructor('paragraph_open', 'p', 1)
   paragraphOpen.block = true
   const inlineToken = new TokenConstructor('inline', '', 0)
   inlineToken.block = true
   inlineToken.content = captionText
-  const textToken = new TokenConstructor('text', '', 0)
-  textToken.content = captionText
-  inlineToken.children = [textToken]
+  inlineToken.children = opt.parseAutoCaption?.(pending, detection) ||
+    [createTextToken(TokenConstructor, captionText, 0)]
   const paragraphClose = new TokenConstructor('paragraph_close', 'p', -1)
   paragraphClose.block = true
   return [paragraphOpen, inlineToken, paragraphClose]
 }
 
-const matchAutoCaptionText = (text, opt, preferredMark = 'img') => {
-  if (!text || !opt || !opt.markRegState) return ''
+const resolveAutoCaptionText = (text, fallback, opt, captionState) => {
   const trimmed = text.trim()
   if (!trimmed) return ''
-  const analysis = analyzeCaptionStart(trimmed, {
-    markRegState: opt.markRegState,
-    preferredMark,
-  })
-  if (analysis) return trimmed
-  return ''
+  if (analyzeCaptionStart(trimmed, opt.imageCaptionMatch)) return trimmed
+  if (!fallback) return ''
+  const languages = fallback === true
+    ? resolveCaptionPreferredLanguages(captionState, opt)
+    : captionState.preferredLanguages
+  return buildCaptionWithFallback(trimmed, fallback, opt.markRegState, languages)
 }
 
 const getAutoCaptionFromImage = (imageToken, opt, captionState) => {
   if (!opt.autoAltCaption && !opt.autoTitleCaption && !(opt.markRegState && opt.markRegState.markReg && opt.markRegState.markReg.img)) return null
 
-  const altText = getImageAltText(imageToken)
-  let caption = matchAutoCaptionText(altText, opt)
-  if (caption) {
-    return { text: caption, source: 'alt' }
-  }
-  if (opt.autoAltCaption) {
-    const preferredLanguages = opt.autoAltCaption === true
-      ? resolveCaptionPreferredLanguages(captionState, opt)
-      : captionState.preferredLanguages
-    caption = buildCaptionWithFallback(altText, opt.autoAltCaption, 'img', opt.markRegState, preferredLanguages)
-  }
-  if (caption) return { text: caption, source: 'alt' }
+  const alt = getTokenAttr(imageToken, 'alt')
+  const text = resolveAutoCaptionText(alt || getImageAltContent(imageToken), opt.autoAltCaption, opt, captionState)
+  // Only image.content carries Markdown source. An explicit alt attribute
+  // supplied by another plugin may already have been decoded.
+  if (text) return { text, source: 'alt', raw: alt ? null : imageToken.content }
 
-  const titleText = getImageTitleText(imageToken)
-  caption = matchAutoCaptionText(titleText, opt)
-  if (caption) {
-    return { text: caption, source: 'title' }
-  }
-  if (opt.autoTitleCaption) {
-    const preferredLanguages = opt.autoTitleCaption === true
-      ? resolveCaptionPreferredLanguages(captionState, opt)
-      : captionState.preferredLanguages
-    caption = buildCaptionWithFallback(titleText, opt.autoTitleCaption, 'img', opt.markRegState, preferredLanguages)
-  }
-  return caption ? { text: caption, source: 'title' } : null
+  const title = getTokenAttr(imageToken, 'title')
+  const caption = resolveAutoCaptionText(title, opt.autoTitleCaption, opt, captionState)
+  return caption ? { text: caption, source: 'title', raw: title } : null
 }
 
-const consumeAutoCaptionSource = (imageToken, autoCaption) => {
+const consumeAutoCaptionSource = (imageToken, autoCaption, opt) => {
   if (!imageToken || !autoCaption) return
   if (autoCaption.source === 'alt') {
-    clearImageAltAttr(imageToken)
+    clearImageAltAttr(imageToken, opt.autoCaptionInlineMarkdown)
   } else if (autoCaption.source === 'title') {
-    clearImageTitleAttr(imageToken)
+    removeTokenAttr(imageToken, 'title')
   }
 }
 
@@ -824,6 +848,7 @@ const detectImageParagraph = (nextToken, n, caption, sp, opt) => {
       en: n + 2,
       wrapWithoutCaption: allowImageParagraphWithoutCaption,
       imageToken,
+      inlineToken: nextToken,
     }
   }
   if (!multipleImagesEnabled && childrenLength > 2) {
@@ -1062,7 +1087,7 @@ const createAutoCaptionAnalysis = (
   if (detection.type !== 'image' || !opt.autoCaptionDetection) return null
   const pending = getAutoCaptionFromImage(detection.imageToken, opt, captionState)
   if (!pending) return null
-  const tokens = createAutoCaptionParagraph(pending.text, TokenConstructor)
+  const tokens = createAutoCaptionParagraph(pending, detection, opt, TokenConstructor)
   const state = { ...captionState, tokens }
   const decision = analyzeCaptionParagraph(0, state, {
     captionName: caption.name,
@@ -1179,7 +1204,7 @@ const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) =>
       throw new Error('Caption decision became stale before token rebuild')
     }
     if (captionAnalysis.autoCaption) {
-      consumeAutoCaptionSource(plan.detection.imageToken, captionAnalysis.autoCaption)
+      consumeAutoCaptionSource(plan.detection.imageToken, captionAnalysis.autoCaption, opt)
     }
   }
 
@@ -1778,6 +1803,7 @@ const mditFigureWithPCaption = (md, option) => {
     // Applies only to the first image within an image-only paragraph (even when multipleImages is true).
     // Priority: caption paragraphs (before/after) > alt text > title attribute; auto detection only runs when no paragraph caption exists.
     autoCaptionDetection: true,
+    autoCaptionInlineMarkdown: false,
     autoAltCaption: false, // allow alt text (when matching markReg.img) to build captions automatically
     autoTitleCaption: false, // same as above but reads from the title attribute when alt isn't usable
 
@@ -1814,6 +1840,10 @@ const mditFigureWithPCaption = (md, option) => {
   if (typeof opt.keepEmbedScriptsInPlace !== 'boolean') {
     throw new TypeError('keepEmbedScriptsInPlace must be a boolean')
   }
+  if (typeof opt.autoCaptionInlineMarkdown !== 'boolean') {
+    throw new TypeError('autoCaptionInlineMarkdown must be a boolean')
+  }
+  opt.parseAutoCaption = opt.autoCaptionDetection && opt.autoCaptionInlineMarkdown ? createCaptionParser(md) : null
   opt.notes = normalizeNotesOptions(opt.notes)
   if (Array.isArray(opt.removeUnnumberedLabelExceptMarks)) {
     opt.removeUnnumberedLabelExceptMarks = opt.removeUnnumberedLabelExceptMarks.map(
@@ -1829,6 +1859,7 @@ const mditFigureWithPCaption = (md, option) => {
   opt.classPrefix = normalizeOptionalClassName(opt.classPrefix)
   opt.allIframeTypeFigureClassName = normalizeOptionalClassName(opt.allIframeTypeFigureClassName)
   opt.markRegState = getMarkRegStateForLanguages(opt.languages)
+  opt.imageCaptionMatch = { markRegState: opt.markRegState, preferredMark: 'img' }
   opt.preferredLanguages = normalizePreferredLanguages(opt.preferredLanguages, opt.markRegState.languages)
   if (opt.preferredLanguages.length === 0) opt.preferredLanguages = null
   opt.shouldResolvePreferredLanguages = needsPreferredLanguagesResolution(opt)

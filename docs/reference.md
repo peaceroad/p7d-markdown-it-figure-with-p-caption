@@ -25,11 +25,28 @@ Calling `.use(mditFigureWithPCaption)` more than once on the same markdown-it in
 - Auto detection runs per image paragraph when `autoCaptionDetection` is `true` (default). The priority is:
     1. Caption paragraphs immediately before or after the image (standard syntax).
     2. Image `alt` text that `p7d-markdown-it-p-captions` recognizes as an image caption start (`Figure. `, `Figure 1. `, `図　`, `図1　`, etc.).
-    3. Image `title` attribute that matches the same labels.
-    4. Optional fallbacks (`autoAltCaption`, `autoTitleCaption`) that inject the label when the alt/title lacks one.
-        - `autoAltCaption`: `false`/`null` (off), `true`, or a string label. `true` uses locale-aware generated-label defaults from `p7d-markdown-it-p-captions`, so the label text and punctuation stay aligned with the upstream caption language data. A string is treated as a label stem that must be recognized by `p7d-markdown-it-p-captions`; setup throws if it cannot be parsed as an image caption label. Other value types are rejected. This plugin appends the default joint/space unless the string already ends with a recognized joint such as `.` / `。` / `:` / `　`. Empty alt text does not generate a fallback caption.
-        - `autoTitleCaption`: same behavior but sourced from the image `title`. It stays off by default so other plugins can keep using the `title` attribute for metadata.
+    3. Non-empty alt text when `autoAltCaption` is enabled, even if the title has a label.
+    4. Image `title` attribute that matches the same labels.
+    5. Non-empty title text when `autoTitleCaption` is enabled.
+- Fallback options supply a label for unlabelled text.
+  - `autoAltCaption`: `false`/`null` (off), `true`, or a string label. `true` uses locale-aware generated-label defaults from `p7d-markdown-it-p-captions`, so the label text and punctuation stay aligned with the upstream caption language data. A string is treated as a label stem that must be recognized by `p7d-markdown-it-p-captions`; setup throws if it cannot be parsed as an image caption label. Other value types are rejected. This plugin appends the default joint/space unless the string already ends with a recognized joint such as `.` / `。` / `:` / `　`. Empty alt text does not generate a fallback caption.
+  - `autoTitleCaption`: same behavior but sourced from the image `title`. It stays off by default so other plugins can keep using the `title` attribute for metadata.
 - Set `autoCaptionDetection: false` to disable the auto-caption workflow entirely.
+- `autoCaptionInlineMarkdown` (boolean, default `false`) enables code spans,
+  emphasis, strong emphasis, backslash escapes, and character references in
+  auto-detected and fallback captions. It does not enable caption generation
+  on its own. Explicit caption paragraphs use the ordinary Markdown rules.
+  - With markdown-it's `html: true`, inline HTML such as `<br>` and
+    `<a href="dummy.html">link</a>` passes through as written. Tags inside
+    code spans always display as text. With `html: false`, tags display as text.
+  - Markdown links, reference links, nested images, and automatic links are
+    disabled in generated captions. Use an explicit caption paragraph for
+    the full Markdown syntax.
+  - See [alt and title examples](examples.md#auto-alttitle-detection) for
+    code spans and HTML links.
+  - When only decoded text is available, as with titles from reference
+    definitions, captions stay plain text to avoid interpreting escaped
+    markup as HTML. Reference images can still use formatting in their alt text.
 - Multi-image paragraphs are still wrapped as one figure when `multipleImages: true` (default). Layout-specific classes help with styling:
   - `f-img-horizontal` when images sit on the same line (space-delimited).
   - `f-img-vertical` when separated only by soft breaks.

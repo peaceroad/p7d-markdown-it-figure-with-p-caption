@@ -62,6 +62,8 @@
   - empty `alt` / `title` values do not synthesize label-only captions.
 - `languages` remains the optional available caption-catalog/recognition-dictionary list delegated to p-captions; default `['en', 'ja']` is enough for normal English/Japanese use. It is not the active locale.
 - Generated fallback tie-break order is an active-locale concern and is resolved lazily at most once per render, when an actual image token needs an unlabeled fallback. Canonical runtime inputs are `env.locale` and `env.preferredLocales`; compatibility fallbacks are `preferredLanguages`, `env.preferredLanguages`, `env.lang`, and `env.language`. The cheap document-script heuristic remains the last fallback before raw `languages` order. `env.locale` / `env.preferredLocales` intentionally override legacy `preferredLanguages` for generated fallback labels.
+- Resolve labelled text and fallback for alt before trying title. An eligible alt fallback takes precedence over a labelled title.
+- `autoCaptionInlineMarkdown` defaults to false. Use restricted inline rules for generated captions only. Keep Markdown links, images and autolinks disabled, respect the host HTML setting, and never reparse decoded attributes as markup. Use the original title spelling when verifiable, otherwise keep the caption plain.
 - Consumed `alt`/`title` attributes are cleared to avoid duplicate captions in downstream renderers.
 - Auto-caption source attributes and image-only separator/attribute text are mutated only after wrapping is confirmed; rejected candidates and tight-list paragraphs preserve baseline output.
 

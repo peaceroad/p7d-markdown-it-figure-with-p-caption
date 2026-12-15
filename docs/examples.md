@@ -247,6 +247,28 @@ The consumed `alt` or `title` value is cleared only after the image paragraph is
 </figure>
 ```
 
+With `autoCaptionInlineMarkdown: true` and markdown-it's `html: true`,
+backticks keep a tag visible as code. Use an HTML anchor for a link.
+Single quotes around the image title leave double quotes available for
+HTML attributes.
+
+```md {test id="docs-auto-inline" setup="auto-inline"}
+![Figure. Use `<div>` and **bold**.](dummy.png)
+
+![Dummy](dummy.png 'Figure. See <a href="dummy.html">details</a>.')
+```
+
+```html {test id="docs-auto-inline"}
+<figure class="f-img">
+<figcaption><span class="f-img-label">Figure<span class="f-img-label-joint">.</span></span> Use <code>&lt;div&gt;</code> and <strong>bold</strong>.</figcaption>
+<img src="dummy.png" alt="">
+</figure>
+<figure class="f-img">
+<figcaption><span class="f-img-label">Figure<span class="f-img-label-joint">.</span></span> See <a href="dummy.html">details</a>.</figcaption>
+<img src="dummy.png" alt="Dummy">
+</figure>
+```
+
 ### Multiple images
 
 ```md {test id="docs-multiple-images-horizontal"}

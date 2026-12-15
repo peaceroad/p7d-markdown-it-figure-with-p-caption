@@ -279,6 +279,12 @@ const recommendedFigureOptionsWithFallbacks = {
 `true`, generated labels follow p-captions locale metadata. They may also be a
 recognized string label.
 
+Set `autoCaptionInlineMarkdown: true` to format code spans, emphasis, and
+strong emphasis in captions generated from image alt text or titles.
+For example, ``![Figure. Use `<div>`](dummy.png)`` displays the tag as code.
+Inline HTML follows markdown-it's `html` option. Markdown links and nested
+images stay literal. The option defaults to `false`.
+
 See the [complete option reference](docs/reference.md#behavior-customization)
 and [option examples](docs/examples.md#option-examples) for class mapping,
 caption markers, role helpers, captionless conversion, and formatting options.
