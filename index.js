@@ -15,6 +15,8 @@ import {
 } from 'p7d-markdown-it-p-captions'
 import { detectHtmlFigureCandidate, prepareHtmlFigureTransform } from './embeds/detect.js'
 import { analyzeEmbedScriptCollection, createCollectedEmbedScriptTokens } from './embeds/scripts.js'
+import { analyzeImageGroup, normalizeMultipleImageCaptions, prepareSubfigures } from './images/groups.js'
+import { queueImageLinks, registerImageLinks } from './images/links.js'
 import { normalizeNotesOptions } from './notes/options.js'
 import { createNotesCatalog } from './notes/catalog.js'
 import { resetFigureNotesDiagnostics } from './notes/diagnostics.js'
@@ -442,45 +444,11 @@ const isOnlySpacesText = (token) => {
   return true
 }
 
-const getTokenAttr = (token, attrName) => {
-  if (!token || !token.attrs) return ''
-  for (let i = 0; i < token.attrs.length; i++) {
-    if (token.attrs[i][0] === attrName) return token.attrs[i][1] || ''
-  }
-  return ''
-}
-
-const setTokenAttr = (token, attrName, value) => {
-  if (!token) return
-  if (!token.attrs) token.attrs = []
-  for (let i = 0; i < token.attrs.length; i++) {
-    if (token.attrs[i][0] === attrName) {
-      token.attrs[i][1] = value
-      return
-    }
-  }
-  token.attrs.push([attrName, value])
-}
-
 const removeTokenAttr = (token, attrName) => {
   if (!token || !token.attrs) return
   for (let i = token.attrs.length - 1; i >= 0; i--) {
     if (token.attrs[i][0] === attrName) {
       token.attrs.splice(i, 1)
-    }
-  }
-}
-
-const clearImageAltAttr = (token, inlineMarkdown) => {
-  if (!token) return
-  setTokenAttr(token, 'alt', '')
-  token.content = ''
-  if (token.children) {
-    for (let i = 0; i < token.children.length; i++) {
-      const child = token.children[i]
-      child.content = ''
-      // The renderer reads nested image children when computing alt text.
-      if (inlineMarkdown && child.type === 'image') child.children = []
     }
   }
 }
@@ -546,14 +514,18 @@ const validateFallbackCaptionLabelOption = (optionName, fallbackOption, markRegS
 
 // markdown-it has already unescaped the title attribute. Recover its original
 // spelling so escaped punctuation and entities cannot turn into markup. The
-// first image's raw alt is known, even when it contains nested brackets.
-const getRawImageTitle = (detection, md, title) => {
+// cursor advances only across verified, consecutive inline images.
+const getRawImageTitle = (detection, md, title, image, cursor) => {
   const src = detection.inlineToken?.content
-  const alt = detection.imageToken.content
-  if (!src || typeof alt !== 'string' || !src.startsWith('![') ||
-      !src.startsWith(alt, 2) || !src.startsWith('](', alt.length + 2)) return null
+  const alt = image.content
+  let start = cursor?.pos ?? 0
+  if (cursor) cursor.pos = -1
+  if (!src || start < 0 || typeof alt !== 'string') return null
+  while (start < src.length && /[ \t\n]/.test(src[start])) start++
+  if (!src.startsWith('![', start) || !src.startsWith(alt, start + 2) ||
+      !src.startsWith('](', start + alt.length + 2)) return null
   const end = src.length
-  let pos = alt.length + 4
+  let pos = start + alt.length + 4
   while (pos < end && /[ \t\n]/.test(src[pos])) pos++
   const dest = md.helpers.parseLinkDestination(src, pos, end)
   if (!dest.ok) return null
@@ -562,6 +534,12 @@ const getRawImageTitle = (detection, md, title) => {
   if (pos === dest.pos) return null
   const parsed = md.helpers.parseLinkTitle(src, pos, end)
   if (!parsed.ok || parsed.str !== title) return null
+  if (cursor) {
+    let next = parsed.pos
+    while (next < end && /[ \t\n]/.test(src[next])) next++
+    if (src[next] !== ')') return null
+    cursor.pos = next + 1
+  }
   const raw = src.slice(pos + 1, parsed.pos - 1)
   // Remove quoting for the outer title delimiter, including in code spans.
   if (!raw.includes('\\')) return raw
@@ -572,17 +550,23 @@ const createCaptionParser = (md) => {
   const parser = new md.inline.constructor()
   parser.ruler.enableOnly(['text', 'escape', 'backticks', 'emphasis', 'html_inline', 'entity'])
   parser.ruler2.enableOnly(['balance_pairs', 'emphasis', 'fragments_join'])
-  return (pending, detection) => {
-    let source = pending.text
-    if (!pending.raw || !/[`*_<&\\]/.test(source)) return null
+  return (pending, detection, cursor) => {
+    let source = pending.body ?? pending.text
+    if (!pending.raw || (!cursor && !/[`*_<&\\]/.test(source))) return null
     if (pending.source === 'title') {
-      const raw = getRawImageTitle(detection, md, pending.raw)
+      const raw = getRawImageTitle(detection, md, pending.raw, pending.image || detection.imageToken, cursor)
       // Never interpret decoded reference or synthetic titles as source HTML.
       if (raw === null) return null
-      if (raw !== pending.raw) source = source.slice(0, -pending.raw.trim().length) + raw.trim()
+      if (pending.body) {
+        const prefix = pending.raw.trim().slice(0, -pending.body.length)
+        if (!raw.trim().startsWith(prefix)) return null
+        source = raw.trim().slice(prefix.length)
+      } else if (raw !== pending.raw) source = source.slice(0, -pending.raw.trim().length) + raw.trim()
     }
+    if (cursor && !/[`*_<&\\]/.test(source)) return null
     const children = []
     parser.parse(source, md, {}, children)
+    if (pending.body) return children
     // p-captions needs the whole label in the first token before text_join.
     // Include escaped punctuation and entities without parsing them again.
     const first = children[0]
@@ -607,44 +591,48 @@ const createAutoCaptionParagraph = (pending, detection, opt, TokenConstructor) =
   const inlineToken = new TokenConstructor('inline', '', 0)
   inlineToken.block = true
   inlineToken.content = captionText
-  inlineToken.children = opt.parseAutoCaption?.(pending, detection) ||
+  inlineToken.children = pending.children || opt.parseAutoCaption?.(pending, detection) ||
     [createTextToken(TokenConstructor, captionText, 0)]
   const paragraphClose = new TokenConstructor('paragraph_close', 'p', -1)
   paragraphClose.block = true
   return [paragraphOpen, inlineToken, paragraphClose]
 }
 
-const resolveAutoCaptionText = (text, fallback, opt, captionState) => {
-  const trimmed = text.trim()
-  if (!trimmed) return ''
-  if (analyzeCaptionStart(trimmed, opt.imageCaptionMatch)) return trimmed
-  if (!fallback) return ''
+const resolveImageCaption = (value, source, raw, opt, captionState) => {
+  const text = value.trim()
+  if (!text) return null
+  const label = analyzeCaptionStart(text, opt.imageCaptionMatch)
+  if (label) return { text, source, raw, label }
+  // An adjacent paragraph permits only explicitly labelled subfigures.
+  if (!captionState) return null
+  const fallback = source === 'alt' ? opt.autoAltCaption : opt.autoTitleCaption
+  if (!fallback) return null
   const languages = fallback === true
     ? resolveCaptionPreferredLanguages(captionState, opt)
     : captionState.preferredLanguages
-  return buildCaptionWithFallback(trimmed, fallback, opt.markRegState, languages)
+  const generated = buildCaptionWithFallback(text, fallback, opt.markRegState, languages)
+  return generated ? { text: generated, source, raw, label: null } : null
 }
 
-const getAutoCaptionFromImage = (imageToken, opt, captionState) => {
-  if (!opt.autoAltCaption && !opt.autoTitleCaption && !(opt.markRegState && opt.markRegState.markReg && opt.markRegState.markReg.img)) return null
-
-  const alt = getTokenAttr(imageToken, 'alt')
-  const text = resolveAutoCaptionText(alt || getImageAltContent(imageToken), opt.autoAltCaption, opt, captionState)
-  // Only image.content carries Markdown source. An explicit alt attribute
-  // supplied by another plugin may already have been decoded.
-  if (text) return { text, source: 'alt', raw: alt ? null : imageToken.content }
-
-  const title = getTokenAttr(imageToken, 'title')
-  const caption = resolveAutoCaptionText(title, opt.autoTitleCaption, opt, captionState)
-  return caption ? { text: caption, source: 'title', raw: title } : null
+const getAutoCaptionFromImage = (image, opt, captionState) => {
+  // An explicit alt supplied by another plugin may already have been decoded.
+  const alt = image.attrGet('alt')
+  const caption = resolveImageCaption(
+    alt || getImageAltContent(image), 'alt', alt ? null : image.content, opt, captionState,
+  )
+  if (caption) return caption
+  const title = image.attrGet('title')
+  return title ? resolveImageCaption(title, 'title', title, opt, captionState) : null
 }
 
-const consumeAutoCaptionSource = (imageToken, autoCaption, opt) => {
-  if (!imageToken || !autoCaption) return
-  if (autoCaption.source === 'alt') {
-    clearImageAltAttr(imageToken, opt.autoCaptionInlineMarkdown)
-  } else if (autoCaption.source === 'title') {
-    removeTokenAttr(imageToken, 'title')
+const consumeAutoCaptionSource = (image, source) => {
+  if (source === 'alt') {
+    image.attrSet('alt', '')
+    image.content = ''
+    // The renderer also reads breaks and nested images from the alt children.
+    if (image.children) image.children.length = 0
+  } else {
+    removeTokenAttr(image, 'title')
   }
 }
 
@@ -847,6 +835,7 @@ const detectImageParagraph = (nextToken, n, caption, sp, opt) => {
       tagName: 'img',
       en: n + 2,
       wrapWithoutCaption: allowImageParagraphWithoutCaption,
+      imageCount: 1,
       imageToken,
       inlineToken: nextToken,
     }
@@ -870,10 +859,7 @@ const detectImageParagraph = (nextToken, n, caption, sp, opt) => {
         if (imageAttrs) {
           const parsedAttrs = parseImageAttrs(imageAttrs[1])
           if (parsedAttrs) {
-            sp.attrs = []
-            for (let i = 0; i < parsedAttrs.length; i++) {
-              sp.attrs.push(parsedAttrs[i])
-            }
+            sp.attrs = parsedAttrs
             trailingAttrToken = child
             break
           }
@@ -921,6 +907,7 @@ const detectImageParagraph = (nextToken, n, caption, sp, opt) => {
     en,
     wrapWithoutCaption: isValid && allowImageParagraphWithoutCaption,
     canWrap: isValid,
+    imageCount: imageNum,
     imageToken,
     inlineToken: nextToken,
     trailingAttrToken,
@@ -928,11 +915,10 @@ const detectImageParagraph = (nextToken, n, caption, sp, opt) => {
 }
 
 const applyImageParagraphTransform = (detection) => {
-  if (!detection || detection.type !== 'image') return
   if (detection.trailingAttrToken) {
     detection.trailingAttrToken.content = ''
   }
-  if (!detection.inlineToken || detection.tagName === 'img') return
+  if (detection.imageCount === 1) return
   const children = detection.inlineToken.children
   for (let i = 0; i < children.length; i++) {
     if (isOnlySpacesText(children[i])) {
@@ -941,12 +927,18 @@ const applyImageParagraphTransform = (detection) => {
   }
 }
 
-const applyWrappedCandidateTransform = (detection) => {
-  if (detection.type === 'image') {
-    applyImageParagraphTransform(detection)
-  } else if (detection.type === 'fence' && detection.useSampTag) {
-    detection.token.tag = 'samp'
-  }
+const prepareImageContent = (state, plan, opt) => {
+  const { detection, subfigures } = plan
+  const auto = plan.captionAnalysis?.autoCaption
+  const items = subfigures || auto?.items
+  const map = (subfigures || opt.imageLink) ? getTokenMap(detection.inlineToken) : null
+  if (subfigures) plan.imageOutput = prepareSubfigures(plan, opt, state.Token, map)
+  else applyImageParagraphTransform(detection)
+
+  if (opt.imageLink) queueImageLinks(state, plan, items, map, opt.imageLink)
+  if (items) {
+    for (const item of items) consumeAutoCaptionSource(item.image, item.source)
+  } else if (auto) consumeAutoCaptionSource(detection.imageToken, auto.source)
 }
 
 const buildBalancedCloseIndex = (tokens) => {
@@ -1076,24 +1068,17 @@ const analyzeAdjacentCaption = (
   )
 }
 
-const createAutoCaptionAnalysis = (
-  detection,
-  caption,
-  sp,
-  opt,
-  captionState,
-  TokenConstructor,
-) => {
-  if (detection.type !== 'image' || !opt.autoCaptionDetection) return null
-  const pending = getAutoCaptionFromImage(detection.imageToken, opt, captionState)
+const createAutoCaptionAnalysis = (detection, opt, captionState) => {
+  const { Token } = captionState
+  let pending = getAutoCaptionFromImage(detection.imageToken, opt, captionState)
   if (!pending) return null
-  const tokens = createAutoCaptionParagraph(pending, detection, opt, TokenConstructor)
-  const state = { ...captionState, tokens }
-  const decision = analyzeCaptionParagraph(0, state, {
-    captionName: caption.name,
-    isIframeTypeBlockquote: sp.isIframeTypeBlockquote,
-    isVideoIframe: sp.isVideoIframe,
-  }, opt)
+  if (opt.multipleImageCaptions?.combine && detection.imageCount > 1) {
+    pending = analyzeImageGroup(detection, pending, opt, Token, false)
+    if (!pending) return null
+  }
+  const tokens = createAutoCaptionParagraph(pending, detection, opt, Token)
+  const state = { tokens, Token }
+  const decision = analyzeCaptionParagraph(0, state, { captionName: 'img' }, opt)
   if (!decision) return null
   return {
     position: 'prev',
@@ -1166,7 +1151,7 @@ const createFigurePlanTokens = (tokens, plan, annotationMap, opt, TokenConstruct
   plan.figureStartToken = figureStartToken
   plan.figureEndToken = figureEndToken
   plan.paddingToken = createTextToken(TokenConstructor, '', childLevel)
-  if (plan.detection.type === 'image') {
+  if (plan.detection.type === 'image' && !plan.subfigures) {
     plan.imageNewlineToken = createTextToken(TokenConstructor, '\n', childLevel)
   }
 }
@@ -1203,13 +1188,12 @@ const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) =>
     if (!applied) {
       throw new Error('Caption decision became stale before token rebuild')
     }
-    if (captionAnalysis.autoCaption) {
-      consumeAutoCaptionSource(plan.detection.imageToken, captionAnalysis.autoCaption, opt)
-    }
   }
 
   if (plan.detection.type === 'html') {
     plan.targetOutputEnd = prepareHtmlFigureTransform(plan.detection, tokens[plan.targetStart])
+  } else if (plan.detection.useSampTag) {
+    plan.detection.token.tag = 'samp'
   }
 
   if (plan.localNotesDecision?.kind === 'unreferenced-local-notes') {
@@ -1249,7 +1233,6 @@ const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) =>
   }
 
   const annotationMap = getAnnotationMap(tokens, plan.annotationDecisions)
-  applyWrappedCandidateTransform(plan.detection)
   createFigurePlanTokens(tokens, plan, annotationMap, opt, TokenConstructor)
 
   if (plan.detection.type !== 'image') {
@@ -1338,7 +1321,9 @@ const emitFigurePlan = (tokens, plan, output) => {
   }
 
   if (plan.detection.type === 'image') {
-    output.push(tokens[plan.targetStart + 1], plan.imageNewlineToken)
+    if (plan.imageOutput) {
+      for (const token of plan.imageOutput) output.push(token)
+    } else output.push(tokens[plan.targetStart + 1], plan.imageNewlineToken)
   } else {
     emitPlannedRange(
       tokens,
@@ -1602,8 +1587,6 @@ const collectFigurePlansInRange = (
       end,
       owner,
     )
-    if (captionAnalysis?.decision) caption.name = captionAnalysis.decision.mark
-
     let annotationStart = captionTargetEnd + 1
     if (captionAnalysis?.position === 'next') annotationStart = captionAnalysis.end + 1
     const annotationDecisions = []
@@ -1616,27 +1599,10 @@ const collectFigurePlansInRange = (
       }
     }
 
-    if (!captionAnalysis) {
-      captionAnalysis = createAutoCaptionAnalysis(
-        detection,
-        caption,
-        sp,
-        opt,
-        captionState,
-        TokenConstructor,
-      )
-      if (captionAnalysis?.decision) caption.name = captionAnalysis.decision.mark
+    if (!captionAnalysis && detection.type === 'image' && opt.autoCaptionDetection) {
+      captionAnalysis = createAutoCaptionAnalysis(detection, opt, captionState)
     }
-    sp.figureClassName = resolveFigureClassName(detection.tagName, sp, opt)
-    if (captionAnalysis) applyCaptionDrivenFigureClass(caption, sp, opt, captionAnalysis.decision)
-
-    const hasCaption = !!captionAnalysis
-    let shouldWrap = hasCaption || !!localNotesDecision || annotationDecisions.length > 0
-    if (detection.type === 'html' || detection.type === 'image') {
-      shouldWrap = shouldWrap || detection.wrapWithoutCaption
-    }
-
-    if (!shouldWrap) {
+    if (!captionAnalysis && !localNotesDecision && !annotationDecisions.length && !detection.wrapWithoutCaption) {
       if (detection.type === 'html' && (detection.transform || detection.scriptCollection)) {
         const htmlPlan = {
           kind: 'html-only',
@@ -1668,6 +1634,10 @@ const collectFigurePlansInRange = (
       continue
     }
 
+    if (captionAnalysis?.decision) caption.name = captionAnalysis.decision.mark
+    sp.figureClassName = resolveFigureClassName(detection.tagName, sp, opt)
+    if (captionAnalysis) applyCaptionDrivenFigureClass(caption, sp, opt, captionAnalysis.decision)
+
     const sourceStart = captionAnalysis?.position === 'prev' && !captionAnalysis.autoCaption
       ? captionAnalysis.start
       : targetStart
@@ -1694,6 +1664,12 @@ const collectFigurePlansInRange = (
       localNotesDecision,
       annotationDecisions,
       children: [],
+    }
+    if (opt.multipleImageCaptions?.nested && opt.autoCaptionDetection &&
+        detection.imageCount > 1 &&
+        captionAnalysis && !captionAnalysis.autoCaption) {
+      const first = getAutoCaptionFromImage(detection.imageToken, opt, null)
+      if (first) plan.subfigures = analyzeImageGroup(detection, first, opt, TokenConstructor, true)?.items
     }
     owner.children.push(plan)
     applyOrder.push(plan)
@@ -1759,6 +1735,7 @@ const figureWithCaption = (state, opt) => {
     const plan = applyOrder[index]
     if (plan.kind === 'figure') {
       prepareFigurePlan(state.tokens, plan, opt, state.Token, captionState)
+      if (plan.detection.type === 'image') prepareImageContent(state, plan, opt)
     } else {
       plan.outputEnd = prepareHtmlFigureTransform(plan.detection, state.tokens[plan.sourceStart])
     }
@@ -1796,11 +1773,13 @@ const mditFigureWithPCaption = (md, option) => {
     iframeTypeBlockquoteWithoutCaption: false,
     keepEmbedScriptsInPlace: false,
     multipleImages: true,
+    multipleImageCaptions: false,
+    imageLink: false,
     roleDocExample: false,
     allIframeTypeFigureClassName: '', // e.g. 'f-embed' to force a single class for iframe-like embeds (recommended)
 
     // --- automatic caption detection heuristics ---
-    // Applies only to the first image within an image-only paragraph (even when multipleImages is true).
+    // Only the first image supplies the group caption unless multipleImageCaptions is enabled.
     // Priority: caption paragraphs (before/after) > alt text > title attribute; auto detection only runs when no paragraph caption exists.
     autoCaptionDetection: true,
     autoCaptionInlineMarkdown: false,
@@ -1837,6 +1816,10 @@ const mditFigureWithPCaption = (md, option) => {
   const hasExplicitFigureClassThatWrapsSlides = hasOwnOption(option, 'figureClassThatWrapsSlides')
   const hasExplicitLabelClassFollowsFigure = hasOwnOption(option, 'labelClassFollowsFigure')
   if (option) Object.assign(opt, option)
+  opt.multipleImageCaptions = normalizeMultipleImageCaptions(opt.multipleImageCaptions)
+  if (typeof opt.imageLink !== 'boolean' && typeof opt.imageLink !== 'function') {
+    throw new TypeError('imageLink must be a boolean or a function')
+  }
   if (typeof opt.keepEmbedScriptsInPlace !== 'boolean') {
     throw new TypeError('keepEmbedScriptsInPlace must be a boolean')
   }
@@ -1925,6 +1908,7 @@ const mditFigureWithPCaption = (md, option) => {
     }
     figureWithCaption(state, documentOptions(opt, state.env?.frontmatter))
   })
+  if (opt.imageLink) registerImageLinks(md, opt)
   Object.defineProperty(md, installedKey, {
     value: true,
     configurable: true,

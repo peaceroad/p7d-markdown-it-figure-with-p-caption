@@ -4,7 +4,7 @@
 - Wrap media/table/code/blockquote blocks in `<figure>` and convert adjacent caption paragraphs to `<figcaption>`.
 - Delegate caption label parsing/numbering to `p7d-markdown-it-p-captions`; this plugin focuses on detection, wrapping, and figure-level classes.
 - Preserve markdown-it-attrs metadata and renderer-specific styling hooks.
-- The package publishes untranspiled ESM directly. Keep the two public entry files (`index.js` and `caption-numbering.js`) at the project root and group implementation by stable domain (`caption-numbering/`, `embeds/`). A `src/` forwarding layer adds no boundary or build benefit here; revisit only if a real build output, platform-specific entrypoints, or substantially more domains require a source/package split.
+- The package publishes untranspiled ESM directly. Keep the two public entry files (`index.js` and `caption-numbering.js`) at the project root and group implementation by stable domain (`caption-numbering/`, `embeds/`, `images/`, `notes/`). Revisit a `src/` split only if a build or platform-specific entrypoints need it.
 
 ## 2. Core Pipeline
 - Registers the `figure_with_caption` core rule before `replacements` (after markdown-it-attrs has decorated paragraphs).
@@ -48,6 +48,12 @@
 - The trailing `{...}` text is removed only after a successful attr parse; failed parses leave the original text untouched and do not satisfy image-only wrapping.
 - Image paragraph attrs already materialized on tokens by `markdown-it-attrs` are forwarded to `<figure>` regardless of `styleProcess`.
 - `imageOnlyParagraphWithoutCaption` is the canonical captionless image wrapping option. `oneImageWithoutCaption` remains a legacy alias; when both are set, `imageOnlyParagraphWithoutCaption` wins. Multi-image image-only paragraphs keep their layout class suffixes (`-horizontal`, `-vertical`, `-multiple`) when wrapped captionlessly.
+
+## 4a. Experimental Image Options
+- `multipleImageCaptions` and `imageLink` default to false and work independently. Neither enables captionless wrapping.
+- `images/groups.js` uses one source attribute throughout a group. Subfigures require a paragraph caption and unnumbered labels on every image. Only the parent participates in numbering. For combined captions, reject later explicit numbers and partial groups. If only the first image supplies text, keep a shared caption. Keep `data-f-img-position` independent of localized text.
+- `images/links.js` queues original image tokens in inline order. Keep `figure_image_link` after `text_join` and renderer-image so links use the final src and alt. Skip inlines that gained links or raw HTML, and rebuild each changed inline once.
+- For empty alt, prefer individual caption targets. Check shared caption children after label removal. Skip the link when no name remains. Reserve existing token IDs lazily and reset generated IDs and `env.figureImageDiagnostics` per render.
 
 ## 5. Caption Pairing & Auto Caption
 - Adjacent and generated captions use p-captions' `analyzeCaptionParagraph()` during planning and `applyCaptionParagraph()` during semantic application. The final caption-driven wrapper class is resolved before p-captions constructs mirrored label/body span classes.
@@ -141,9 +147,9 @@
 - Executable README/docs pairs use fenced info strings such as `md {test id="..."}` and `html {test id="..."}`. `test/test-doc-examples.js` discovers them through `npm run test:docs`; keep setup names on a fixed allowlist and never evaluate documentation metadata as JavaScript.
 - Each documentation test ID must have exactly one complete Markdown fence and one complete HTML fence. Leave abbreviated examples containing `...` unannotated rather than weakening exact comparison.
 - The pure integration subpath is covered independently by `test/test-caption-numbering-api.js` (`npm run test:numbering-api`), including branding/freeze, non-mutation, scope boundaries, mapless headings, malformed nested-container fail-closed behavior, counter series, and the number codec.
-- Image-only coverage includes single/multi-image layouts, attrs, auto-caption detection, and invalid trailing text cases.
+- Keep image-only layout, attrs and rejection cases in core fixtures. Run `npm run test:images` for `test/test-images.js` coverage of subfigures, caption items, link targets, render reuse, and interactions with other core rules.
 - Dedicated examples cover slide class overrides and label class mirroring.
-- `npm test` aggregates the core, embeds, renderer-numbering, numbering-API, notes, and documentation-example suites. Additional dependency-focused checks run from repository-controlled paths through `npm run test:p-captions`; `npm run test:all` includes those checks too.
+- `npm test` aggregates the core, image, embed, renderer-numbering, numbering-API, notes, and documentation-example suites. Additional dependency-focused checks run from repository-controlled paths through `npm run test:p-captions`. `npm run test:all` includes those checks too.
 - Advanced-numbering tests cover all scope catalog forms, ambiguous inline-token boundaries, heading levels/nesting, repeat continue/reset, explicit scoped synchronization, shared figure/listing samp sequences, parsed frontmatter auto/document and separator overrides, fixed env overrides, frontmatter adapters, render reuse, and pre-mutation failure behavior.
 - Option/integration tests cover strict aliases and validation, invalid-first/retry and duplicate-use sentinel behavior, native fences and pre/code/samp token blocks, shared `図` / `リスト` series, raw/known/unknown video paths, captionless no-op counters, formatting options, and remove/except decision-mark filtering.
 - markdown-it 15 compatibility tests must import constructors from the public package root rather than `markdown-it/lib/*`, preserve reference-image metadata through figure rebuilding, and cover both installation orders with `@peaceroad/markdown-it-renderer-image` because its core transform runs after `replacements`.

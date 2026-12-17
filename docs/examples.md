@@ -18,6 +18,7 @@ containing `...` remain illustrative and intentionally omit the test metadata.
   - [Default before/after caption detection](#default-beforeafter-caption-paragraph-detection)
   - [Auto alt/title detection](#auto-alttitle-detection)
   - [Multiple images](#multiple-images)
+  - [Image groups and links](#image-groups-and-links)
 - [Option examples](#option-examples)
   - [Styles](#styles)
   - [Automatic detection fallbacks](#automatic-detection-fallbacks)
@@ -330,6 +331,66 @@ A paragraph.
 <img src="cat3.jpg" alt="Sleeping cat">
 </figure>
 <p>A paragraph.</p>
+```
+
+### Image groups and links
+
+With only [`imageLink: true`](reference.md#image-links), the caption makes
+the first image a figure. The second image stays in a paragraph. To link
+both, also enable `imageOnlyParagraphWithoutCaption`.
+
+```md {test id="docs-image-link" setup="image-link"}
+![Two lanes merge](merge.png)
+
+Figure 1. Road layout
+
+![A stop sign](stop.png)
+```
+
+```html {test id="docs-image-link"}
+<figure class="f-img">
+<a href="merge.png" class="f-img-link"><img src="merge.png" alt="Two lanes merge"></a>
+<figcaption><span class="f-img-label">Figure 1<span class="f-img-label-joint">.</span></span> Road layout</figcaption>
+</figure>
+<p><img src="stop.png" alt="A stop sign"></p>
+```
+
+The next two examples also enable [`multipleImageCaptions: true`](reference.md#multiple-image-captions).
+With a group caption, labelled titles provide the child captions and keep
+each image's alt text available as its link name.
+
+```md {test id="docs-nested-images" setup="image-groups"}
+![Two lanes](a.png "Figure. Before") ![One lane](b.png "Figure. After")
+
+Figure 1. Comparison
+```
+
+```html {test id="docs-nested-images"}
+<figure class="f-img-horizontal">
+<figure class="f-img">
+<a href="a.png" class="f-img-link"><img src="a.png" alt="Two lanes"></a>
+<figcaption>Before</figcaption>
+</figure>
+<figure class="f-img">
+<a href="b.png" class="f-img-link"><img src="b.png" alt="One lane"></a>
+<figcaption>After</figcaption>
+</figure>
+<figcaption><span class="f-img-label">Figure 1<span class="f-img-label-joint">.</span></span> Comparison</figcaption>
+</figure>
+```
+
+Without a group paragraph the two alts below become caption items. Each
+link references its own item and records an empty-alt diagnostic.
+
+```md {test id="docs-combined-images" setup="image-groups"}
+![図1　変更前](a.png) ![変更後](b.png)
+```
+
+```html {test id="docs-combined-images"}
+<figure class="f-img-horizontal">
+<figcaption><span class="f-img-label">図1<span class="f-img-label-joint">　</span></span><span class="f-img-caption-item" id="f-img-caption-1">変更前<span class="f-img-position" data-f-img-position="left">（左）</span></span>、<span class="f-img-caption-item" id="f-img-caption-2">変更後<span class="f-img-position" data-f-img-position="right">（右）</span></span></figcaption>
+<a href="a.png" class="f-img-link" aria-labelledby="f-img-caption-1"><img src="a.png" alt=""></a><a href="b.png" class="f-img-link" aria-labelledby="f-img-caption-2"><img src="b.png" alt=""></a>
+</figure>
 ```
 
 ## Option Examples

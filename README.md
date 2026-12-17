@@ -285,6 +285,27 @@ For example, ``![Figure. Use `<div>`](dummy.png)`` displays the tag as code.
 Inline HTML follows markdown-it's `html` option. Markdown links and nested
 images stay literal. The option defaults to `false`.
 
+### Image links and group captions
+
+Both experimental options default to `false`. Set either or both when you
+first register the plugin.
+
+```js
+const md = markdownIt().use(figureWithCaption, {
+  multipleImageCaptions: true,
+  imageLink: true,
+})
+```
+
+- [`imageLink`](docs/reference.md#image-links) links images inside figures to
+  their files or to pages selected by a callback. To include image-only
+  paragraphs without captions, also set `imageOnlyParagraphWithoutCaption: true`.
+  Keep a descriptive alt for each link and put the caption in a title or paragraph.
+- [`multipleImageCaptions`](docs/reference.md#multiple-image-captions) creates
+  subfigures when a group caption accompanies individually labelled images.
+  Without a group caption it can combine the captions and mark their positions.
+  See the [Markdown and HTML examples](docs/examples.md#image-groups-and-links).
+
 See the [complete option reference](docs/reference.md#behavior-customization)
 and [option examples](docs/examples.md#option-examples) for class mapping,
 caption markers, role helpers, captionless conversion, and formatting options.

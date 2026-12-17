@@ -8,6 +8,9 @@ guidance, recommended options, and representative conversions, start with the
 ## Contents
 
 - [Behavior](#behavior)
+  - [Experimental image options](#experimental-image-options)
+    - [Multiple image captions](#multiple-image-captions)
+    - [Image links](#image-links)
 - [Behavior customization](#behavior-customization)
 - [Figure annotations and local notes](#figure-annotations-and-local-notes)
 - [Basic usage](#basic-usage)
@@ -47,14 +50,123 @@ Calling `.use(mditFigureWithPCaption)` more than once on the same markdown-it in
   - When only decoded text is available, as with titles from reference
     definitions, captions stay plain text to avoid interpreting escaped
     markup as HTML. Reference images can still use formatting in their alt text.
-- Multi-image paragraphs are still wrapped as one figure when `multipleImages: true` (default). Layout-specific classes help with styling:
+- With `multipleImages: true` (default), a qualifying image paragraph gets one outer figure. Its class reflects the source layout:
   - `f-img-horizontal` when images sit on the same line (space-delimited).
   - `f-img-vertical` when separated only by soft breaks.
   - `f-img-multiple` for mixed layouts.
-- Automatic detection inspects only the first image in the paragraph. If it yields a caption, the entire figure reuses that caption while later images keep their own `alt`/`title`.
+- By default automatic detection inspects only the first image in the paragraph. If it yields a caption, the entire figure reuses that caption while later images keep their own `alt`/`title`.
 - Paragraphs that contain only images also convert when they appear inside loose lists (leave blank lines between items), blockquotes, or description lists.
 - Caption detection intentionally skips paragraphs that are the first block inside a list item (`list_item_open` immediately before the paragraph). In practice, `- Figure. ...` followed by an image in the same item is treated as plain text unless you insert another block first.
 - A media candidate that ultimately cannot be wrapped (for example, an image paragraph with trailing prose) no longer causes an adjacent caption paragraph to be decorated as a side effect. This is an intentional correctness fix from 0.19.0; valid figures retain the existing output.
+
+### Experimental image options
+
+Both options default to `false`. See [image groups and links](examples.md#image-groups-and-links)
+for complete Markdown and HTML pairs.
+
+#### Multiple image captions
+
+`multipleImageCaptions: true` enables all three settings below. An object
+can disable individual features, e.g. `{ nested: true, combine: true, position: false }`.
+Omitted keys default to `true`. These settings require `multipleImages` and
+`autoCaptionDetection`.
+
+- `nested` applies with a preceding or following group caption. Use an
+  unnumbered image label such as `Figure. ` or `図　` on every alt, or on
+  every title when the first alt has no label. Each child figure displays
+  the body of its own caption. Only the parent participates in numbering.
+  Use titles for the labels to retain individual alt text. Mixed, missing
+  or numbered labels leave the group flat and the attributes intact.
+- `combine` applies without a group caption. The first image selects the
+  source using normal fallback priority. For plain alt text enable
+  `autoAltCaption`. Every subsequent image contributes its text from that
+  same attribute, with an optional unnumbered label. Only the first image
+  can specify a number. An empty remainder leaves a single group caption.
+  A partial remainder or a later explicit number suppresses automatic
+  captioning for the group. Separate independently numbered images with
+  a blank line. Combined captions consume all contributing attributes.
+  To preserve plain alt text when using labelled titles, leave
+  `autoAltCaption` off. An enabled alt fallback takes priority over titles.
+- `position` adds `span.f-img-position` inside each `span.f-img-caption-item`
+  for two or three images in a row or column. The `data-f-img-position` values
+  are `left`, `center`, `right` or `top`, `middle`, `bottom`. Japanese and English
+  captions use their respective punctuation and position names. Mixed
+  layouts and groups of four or more omit the position text.
+
+Position follows Markdown source layout. If a theme stacks images on narrow
+screens, hide the position with the same CSS condition used for that layout.
+The plugin does not inject CSS or scripts.
+
+```css
+@media (max-width: 40rem) {
+  .f-img-horizontal .f-img-position { display: none; }
+}
+```
+
+#### Image links
+
+`imageLink: true` adds `<a class="f-img-link">` to eligible Markdown images
+inside figures. It does not create figures on its own. For captionless
+image paragraphs, enable `imageOnlyParagraphWithoutCaption` as well.
+Inline images in prose, existing Markdown links, raw HTML and social
+embeds are unaffected. The optional `@peaceroad/markdown-it-renderer-image`
+plugin can run in either installation order. Links use its rewritten `src`.
+
+In a theme, match both `figure > img` and `figure > a.f-img-link > img`.
+When styling only the group caption, use a direct child selector such as
+`.f-img-horizontal > figcaption` to exclude nested captions.
+
+To link selected images to detail pages, supply a synchronous callback.
+For example, a host can pass a map of generated pages through `env`.
+
+```js
+const md = mdit().use(mditFigureWithPCaption, {
+  imageLink: ({ src, env }) => env.imagePages?.get(src) ?? src,
+})
+const env = { imagePages: new Map([['merge.png', 'road-layout.html']]) }
+md.render('![Two lanes merge](merge.png "Figure 1. Road layout")', env)
+// The link opens road-layout.html. The image still loads merge.png.
+```
+
+The callback receives `src`, `originalSrc` (the image token URL before
+renderer-image), `alt`, `title`, `figureId`, zero-based `imageIndex`,
+`imageCount` and `env`. In nested figures, `figureId` is the
+outer figure's ID (or `null`) and indices follow the original image order.
+Return a relative or HTTP(S) URL, or `null` to skip that image.
+Empty or rejected URLs produce no link. The callback sees
+the alt and title remaining after caption generation. A consumed alt becomes
+an empty string and a consumed title becomes `null`.
+
+Nonblank alt text names the link. With empty alt, the link references
+its individual caption, combined item or shared caption using
+`aria-labelledby`. With neither alt nor caption the image stays unlinked.
+This also applies when `removeUnnumberedLabel` removes the only text in
+a shared caption or an individual caption contains only markup such as
+`<br>`. A generated position alone does not name a link.
+Existing caption IDs take priority. Generated IDs start at `f-img-caption-1`
+on each render and skip IDs found on Markdown tokens. Hosts combining
+separately rendered fragments or adding raw HTML must keep IDs and references
+unique across the final document.
+
+Each linked image with empty alt records `linked-image-empty-alt` in
+`env.figureImageDiagnostics`, with `line` (one-based or null), `src`,
+`imageIndex`, `imageCount` and `message`. The list resets per render with
+links enabled. No console output is produced. A shared caption may give
+multiple links the same name. A caption reference supplies a link name
+but does not supply the [alt text required for image-only links](https://html.spec.whatwg.org/multipage/images.html#a-link-or-button-containing-nothing-but-the-image).
+Provide meaningful per-image alt text and use titles or a separate paragraph
+for captions when preparing accessible HTML or EPUB.
+
+Read diagnostics from the same `env` object passed to `render`. The array
+may be absent when the render has no warnings.
+
+```js
+const report = {}
+md.render('![Figure. Road layout](merge.png)', report)
+for (const { line, src, code } of report.figureImageDiagnostics ?? []) {
+  console.warn(line, src, code)
+}
+```
 
 ### Table
 

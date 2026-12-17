@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "test": "npm run test:suites && node -e \"console.log('\\nAll tests passed.')\"",
-    "test:suites": "npm run test:core && npm run test:embeds && npm run test:numbering && npm run test:numbering-api && npm run test:notes && npm run test:docs",
+    "test:suites": "npm run test:core && npm run test:images && npm run test:embeds && npm run test:numbering && npm run test:numbering-api && npm run test:notes && npm run test:docs",
+    "test:images": "node test/test-images.js",
     "test:core": "node test/test.js",
     "test:embeds": "node test/test-embeds.js",
     "test:numbering": "node test/test-caption-numbering.js",
@@ -47,6 +48,7 @@
     "caption-numbering/",
     "docs/",
     "embeds/",
+    "images/",
     "notes/",
     "README.md",
     "LICENSE"
