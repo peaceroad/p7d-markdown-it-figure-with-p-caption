@@ -1,12 +1,12 @@
 export {
   normalizeFigureCaptionNumberingPolicy,
-} from './caption-numbering/options.js'
+} from './src/caption-numbering/options.js'
 export {
   createFigureCaptionNumberCodec,
-} from './caption-numbering/number-codec.js'
+} from './src/caption-numbering/number-codec.js'
 export {
   createFigureCaptionCounterKeyResolver,
-} from './caption-numbering/counter-series.js'
+} from './src/caption-numbering/counter-series.js'
 export {
   createFigureCaptionScopeTimeline,
-} from './caption-numbering/scope.js'
+} from './src/caption-numbering/scope.js'

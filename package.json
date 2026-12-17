@@ -45,11 +45,8 @@
   "files": [
     "index.js",
     "caption-numbering.js",
-    "caption-numbering/",
+    "src/",
     "docs/",
-    "embeds/",
-    "images/",
-    "notes/",
     "README.md",
     "LICENSE"
   ]

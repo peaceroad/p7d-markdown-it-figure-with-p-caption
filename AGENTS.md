@@ -4,7 +4,7 @@
 - Wrap media/table/code/blockquote blocks in `<figure>` and convert adjacent caption paragraphs to `<figcaption>`.
 - Delegate caption label parsing/numbering to `p7d-markdown-it-p-captions`; this plugin focuses on detection, wrapping, and figure-level classes.
 - Preserve markdown-it-attrs metadata and renderer-specific styling hooks.
-- The package publishes untranspiled ESM directly. Keep the two public entry files (`index.js` and `caption-numbering.js`) at the project root and group implementation by stable domain (`caption-numbering/`, `embeds/`, `images/`, `notes/`). Revisit a `src/` split only if a build or platform-specific entrypoints need it.
+- Publish untranspiled ESM directly from `src/`. Keep `index.js` and `caption-numbering.js` at the root as public entry points. The default export forwards to `src/figure-with-caption.js`. Keep the named numbering exports independent of the plugin entry point and treat `src/` paths as internal.
 
 ## 2. Core Pipeline
 - Registers the `figure_with_caption` core rule before `replacements` (after markdown-it-attrs has decorated paragraphs).
@@ -24,7 +24,7 @@
 - HTML blocks: `video`, `audio`, `iframe`, `blockquote`, and `div` wrappers that contain an `<iframe>`; tag detection is case-insensitive. Social blockquotes (Twitter/Mastodon/etc.) are treated as iframe-type embeds only when known embed class patterns match.
 - Known video iframe hosts include `www.youtube.com`, `youtube.com`, `www.youtube-nocookie.com`, `youtube-nocookie.com`, and `player.vimeo.com`; known video iframes can be captionlessly wrapped by `videoWithoutCaption`.
 - An unknown iframe can still accept an explicit `Video.` / `動画` caption through the existing iframe caption-mark path. Its wrapper remains `f-iframe`; do not promote it to a known video wrapper based on caption text alone.
-- Provider-specific HTML knowledge is kept under `embeds/` (`providers.js` registry, `detect.js` detector, and `scripts.js` loader analysis/collection) so `index.js` only consumes detection results and wrapper policy.
+- Provider-specific HTML knowledge is kept under `src/embeds/` (`providers.js` registry, `detect.js` detector, and `scripts.js` loader analysis/collection) so `src/figure-with-caption.js` only consumes detection results and wrapper policy.
 - Image paragraphs: inline children that start with an `image` and meet the image-only rules below.
 
 ## 3a. Social Embed Scripts
@@ -51,8 +51,8 @@
 
 ## 4a. Experimental Image Options
 - `multipleImageCaptions` and `imageLink` default to false and work independently. Neither enables captionless wrapping.
-- `images/groups.js` uses one source attribute throughout a group. Subfigures require a paragraph caption and unnumbered labels on every image. Only the parent participates in numbering. For combined captions, reject later explicit numbers and partial groups. If only the first image supplies text, keep a shared caption. Keep `data-f-img-position` independent of localized text.
-- `images/links.js` queues original image tokens in inline order. Keep `figure_image_link` after `text_join` and renderer-image so links use the final src and alt. Skip inlines that gained links or raw HTML, and rebuild each changed inline once.
+- `src/images/groups.js` uses one source attribute throughout a group. Subfigures require a paragraph caption and unnumbered labels on every image. Only the parent participates in numbering. For combined captions, reject later explicit numbers and partial groups. If only the first image supplies text, keep a shared caption. Keep `data-f-img-position` independent of localized text.
+- `src/images/links.js` queues original image tokens in inline order. Keep `figure_image_link` after `text_join` and renderer-image so links use the final src and alt. Skip inlines that gained links or raw HTML, and rebuild each changed inline once.
 - For empty alt, prefer individual caption targets. Check shared caption children after label removal. Skip the link when no name remains. Reserve existing token IDs lazily and reset generated IDs and `env.figureImageDiagnostics` per render.
 
 ## 5. Caption Pairing & Auto Caption
@@ -106,7 +106,7 @@
 
 ## 7a. Figure Annotations and Local Notes
 - `notes` is a strict, default-disabled structured option. When disabled, do not build notes catalogs or register the referenced-note block/inline rules.
-- Notes recognition uses the existing top-level `languages` dictionaries. Keep locale data under `notes/locales/`, canonical roles language-neutral, source labels visible, and generated/runtime state outside the catalogs.
+- Notes recognition uses the existing top-level `languages` dictionaries. Keep locale data under `src/notes/locales/`, canonical roles language-neutral, source labels visible, and generated/runtime state outside the catalogs.
 - Annotation roles are `source`, `credit`, and `rights`. General `参考` / `参照` vocabulary is intentionally excluded from the initial contract. Annotations and unreferenced local notes apply only to image/table targets and require adjacent, joint-delimited sidecar paragraphs. Consecutive recognized annotations belong to one figure in source order; the first non-annotation block ends the group.
 - `図注` / `表注` and `Figure note(s)` / `Table note(s)` are target-local notes, not captions or document footnotes. Manual decimal/uppercase suffixes have no fixed length cap and may follow ASCII spaces; they remain source text and never seed a counter. Multiple whole-target notes use a flat bullet list, not an ordered, nested, or multi-block list.
 - Referenced table notes use consecutive one-line `tn-` / `table-` definitions after the blank line that terminates a table, without an empty group opener or blank lines between definitions. The early block rule claims a group only when the previous parsed block closes a table; definitions elsewhere are not reserved by prefix alone. They reuse only `@peaceroad/markdown-it-footnote-here/note-grammar.js`; never activate or import footnote-here numbering, tokens, IDs, renderers, or locale runtime.
@@ -167,5 +167,5 @@
 - Investigate whether pooling selected plan records or wrapper-token construction measurably reduces GC churn on huge documents; never share one mutable token across output positions.
 - Expand HTML tag caching with subtype hints (e.g., iframe + YouTube).
 - Keep dense-sibling scaling probes at counts large enough to expose accidental quadratic regressions, and compare core-rule behavior separately when host load makes end-to-end timing noisy.
-- Continue splitting `index.js` only along measured, stable responsibility boundaries (remaining setup/options, candidate detection, transforms/wrapping). Numbering policy/scope/series/codec already live under `caption-numbering/`; preserve the root default entry point, the explicit pure subpath, one-way dependencies, and no per-render helper allocation.
+- Split `src/figure-with-caption.js` only along stable responsibility boundaries such as setup, detection and wrapping. Keep numbering helpers under `src/caption-numbering/` and preserve one-way dependencies.
 - Explore an opt-in strategy for tight lists (temporary split/merge or diagnostics).

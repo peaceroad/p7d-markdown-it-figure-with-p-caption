@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import markdownIt from 'markdown-it'
 
 import figure from '../index.js'
-import { detectHtmlFigureCandidate } from '../embeds/detect.js'
+import { detectHtmlFigureCandidate } from '../src/embeds/detect.js'
 
 const createMd = (options = {}, html = true) => markdownIt({ html }).use(figure, {
   keepEmbedScriptsInPlace: true,
