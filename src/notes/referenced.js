@@ -86,9 +86,6 @@ const referencedGroupBlock = (state, startLine, endLine, silent) => {
   }
   const envState = getEnvState(state.env || (state.env = {}), true)
   envState.groups.push(group)
-  for (let i = 0; i < definitions.length; i++) {
-    envState.definitionLabels.add(definitions[i].label)
-  }
 
   const open = state.push('figure_referenced_notes_open', 'aside', 1)
   open.block = true
@@ -97,6 +94,7 @@ const referencedGroupBlock = (state, startLine, endLine, silent) => {
 
   for (let i = 0; i < definitions.length; i++) {
     const definition = definitions[i]
+    envState.definitionLabels.add(definition.label)
     const defOpen = state.push('figure_referenced_note_open', 'li', 1)
     defOpen.block = true
     defOpen.map = [definition.map[0], definition.map[1]]
@@ -119,12 +117,16 @@ const referencedGroupBlock = (state, startLine, endLine, silent) => {
 }
 
 const referencedNoteInline = (state, silent) => {
+  // Let parseLinkLabel balance the brackets during lookahead. Claiming
+  // the marker there would make the outer link look like a nested link.
+  if (silent || state.src.charCodeAt(state.pos) !== 0x5B || state.src.charCodeAt(state.pos + 1) !== 0x5E) return false
+  // markdown-it bounds the real image description at its closing bracket.
+  // Neither alt text nor an existing link can contain a note anchor.
+  if (state.linkLevel > 0 || state.src[state.posMax] === ']') return false
   const runtime = getEnvState(state.env)
-  if (!runtime || runtime.definitionLabels.size === 0) return false
-  if (state.src.charCodeAt(state.pos) !== 0x5B) return false
+  if (!runtime) return false
   const marker = scanNoteReferenceMarker(state.src, state.pos, state.posMax)
   if (!marker || !runtime.definitionLabels.has(marker.label)) return false
-  if (silent) return true
 
   const token = state.push('figure_local_note_ref', '', 0)
   token.content = state.src.slice(marker.start, marker.end)

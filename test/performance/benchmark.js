@@ -3,7 +3,7 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import markdownIt from 'markdown-it'
-import mditAttrs from 'markdown-it-attrs'
+import mditAttrs from '../attrs.js'
 import mditRendererFence from '@peaceroad/markdown-it-renderer-fence'
 
 import mdFigureWithPCaption from '../../index.js'

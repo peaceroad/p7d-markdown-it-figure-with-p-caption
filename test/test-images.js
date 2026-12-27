@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import MarkdownIt from 'markdown-it'
-import attrs from 'markdown-it-attrs'
+import attrs from './attrs.js'
 import rendererImage from '@peaceroad/markdown-it-renderer-image'
 import figure from '../index.js'
 

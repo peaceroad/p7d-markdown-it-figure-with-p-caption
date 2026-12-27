@@ -13,14 +13,14 @@
 - Balanced open/close indexes are built lazily only when a block/container candidate needs them. Malformed or unbalanced candidate ranges fail closed.
 - Tight list paragraphs (`token.hidden`) are skipped to avoid invalid HTML.
 - Caption detection (delegated to p-captions) intentionally skips paragraphs that appear immediately after `list_item_open`; first-block captions inside list items are treated as non-captions.
-- Final structural eligibility (`canWrap`, hidden/tight-list guards) is established before adjacent-caption or auto-caption mutation. Invalid candidates must preserve the original caption tokens.
+- Reject hidden paragraphs, unsupported image content and incomplete ranges before pairing or consuming captions. A rejected target must leave the original caption tokens in place.
 - Unbalanced block-container token ranges fail closed instead of wrapping a lone open token.
 - When advanced numbering uses heading scopes, only configured top-level headings update the render-local scope state. Recursive container planners inherit that state but do not create nested heading scopes.
 - After a captioned blockquote, its nested plan must end at that blockquote's close token so following top-level headings remain visible to the top-level scope planner.
 
 ## 3. Detection Inputs
 - Block tokens: `table_open`, `pre_open`, `blockquote_open` via `detectCheckTypeOpen`.
-- Fences: `fence` tokens become `pre-code` or `pre-samp` when info matches `samp|shell|console`.
+- Classify fences as `pre-code` or, for `samp|shell|console`, `pre-samp`. Leave attribute placement to the active renderer. With renderer-fence 0.11, general attributes default to `pre` and language classes stay on `code` or `samp`. The renderer's `fenceAttrsOnPre` controls its own output.
 - HTML blocks: `video`, `audio`, `iframe`, `blockquote`, and `div` wrappers that contain an `<iframe>`; tag detection is case-insensitive. Social blockquotes (Twitter/Mastodon/etc.) are treated as iframe-type embeds only when known embed class patterns match.
 - Known video iframe hosts include `www.youtube.com`, `youtube.com`, `www.youtube-nocookie.com`, `youtube-nocookie.com`, and `player.vimeo.com`; known video iframes can be captionlessly wrapped by `videoWithoutCaption`.
 - An unknown iframe can still accept an explicit `Video.` / `動画` caption through the existing iframe caption-mark path. Its wrapper remains `f-iframe`; do not promote it to a known video wrapper based on caption text alone.
@@ -43,7 +43,7 @@
 - Any other text content invalidates wrapping (prevents accidental figures when text follows images).
 - Multi-image wrapping uses `multipleImages` and sets the figure class suffix:
   - `-horizontal` (spaces only), `-vertical` (softbreak only), or `-multiple` (mixed).
-- Trailing `{...}` attrs from inline text are parsed only when `styleProcess` is enabled; parsed attrs are forwarded to the `<figure>`. The fallback parser supports simple `.class`, `#id`, bare attrs, and quoted `key="value with spaces"` / `key='value with spaces'` pairs.
+- Trailing `{...}` attrs from inline text are parsed only when `styleProcess` is enabled and the host's `curly_attributes` rule is inactive; parsed attrs are forwarded to the `<figure>`. The fallback parser supports simple `.class`, `#id`, bare attrs, and quoted `key="value with spaces"` / `key='value with spaces'` pairs.
 - Attribute forwarding and the `styleProcess` fallback parser are not sanitizers. Keep untrusted-input sanitization as a host/application responsibility; this plugin only preserves or moves attributes.
 - The trailing `{...}` text is removed only after a successful attr parse; failed parses leave the original text untouched and do not satisfy image-only wrapping.
 - Image paragraph attrs already materialized on tokens by `markdown-it-attrs` are forwarded to `<figure>` regardless of `styleProcess`.
@@ -57,7 +57,7 @@
 
 ## 5. Caption Pairing & Auto Caption
 - Adjacent and generated captions use p-captions' `analyzeCaptionParagraph()` during planning and `applyCaptionParagraph()` during semantic application. The final caption-driven wrapper class is resolved before p-captions constructs mirrored label/body span classes.
-- Caption detection trusts `captionDecision.mark` from p-captions rather than re-parsing class strings.
+- Keep a single context per candidate for analysis and application. Use `captionDecision.mark` to finalize `captionName` and resolve the wrapper class before label mirroring. A global iframe class takes priority over slide-specific styling.
 - `labelPrefixMarker` (optional) strips a prefix marker before a label; `allowLabelPrefixMarkerWithoutLabel` allows marker-only captions.
 - Caption regex resolution is language-aware via p-captions helper state (`getMarkRegStateForLanguages`); image auto-caption reuse goes through p-captions' pure `analyzeCaptionStart(...preferredMark:'img')` helper.
 - A render can select fallback via parsed `caption.source` (alt/title) and override the enabled img/table targets via `caption.label.number`. Leave setup options and other renders unchanged.
@@ -75,7 +75,7 @@
 
 ## 6. Numbering Integration
 - p-captions owns number resolution and label mutation through `createCaptionNumberingPolicy` / `createCaptionNumberingRuntime`; this plugin supplies the enabled marks and optional scope context. Do not reintroduce post-hoc label-span scanning.
-- Build one stable policy at setup and one runtime per render. All recursive plans for that render share the runtime; separate renders, even on the same markdown-it instance, never share counters.
+- Validate the scope and render overrides even when no captions occur. Capture each decision's scope before advancing to later headings. Allocate the counter runtime on the first accepted decision when numbering is enabled and share it only within that render.
 - `autoLabelNumberSets` accepts strict user-facing marks `img`, `table`, `code` / `pre-code`, `samp` / `pre-samp`, and `video`; p-captions owns alias normalization. Unknown/non-string/empty entries and explicit `undefined` / `null` fail initial setup. `[]` explicitly disables numbering. `autoLabelNumber: true` remains only the img/table shorthand, and an explicit sets property wins.
 - Enabled checks use canonical `captionDecision.mark`, not wrapper classes or counter series. `removeUnnumberedLabelExceptMarks` is also compared by canonical decision mark after code/samp alias normalization.
 - The stable policy supplies a semantic `getCounterKey`: `img -> figure`, `pre-code -> listing`, `video -> video`, `table -> table`; `pre-samp` joins `figure` when its exact source label is also an active img label, joins `listing` when also a pre-code label, otherwise uses `samp`. Exact overlap checks call p-captions' cached `isCaptionLabelForMark` only for enabled pre-samp decisions.
@@ -95,7 +95,7 @@
 ## 7. Figure Tokens, Classes, and Attrs
 - Figure-plan preparation creates `figure_open` / `figure_close` and forwards:
   - figure class names (prefix + type, or iframe overrides),
-  - attrs from image paragraphs/image tokens (`styleProcess` path), especially trailing `{...}` attrs on image-only paragraphs.
+  - paragraph attributes and eligible trailing attributes from image-only paragraphs. Attributes attached directly to `img` stay on that image.
 - Wrapper/class-prefix options are trimmed during setup; whitespace-only overrides fall back to the default class for that option.
 - Caption paragraph attrs remain on the converted `figcaption` token (not moved onto `figure`).
 - `figure_open` / `figure_close` inherit `.map` from the wrapped source-line range to improve VS Code click/scroll sync.
@@ -111,6 +111,7 @@
 - `図注` / `表注` and `Figure note(s)` / `Table note(s)` are target-local notes, not captions or document footnotes. Manual decimal/uppercase suffixes have no fixed length cap and may follow ASCII spaces; they remain source text and never seed a counter. Multiple whole-target notes use a flat bullet list, not an ordered, nested, or multi-block list.
 - Referenced table notes use consecutive one-line `tn-` / `table-` definitions after the blank line that terminates a table, without an empty group opener or blank lines between definitions. The early block rule claims a group only when the previous parsed block closes a table; definitions elsewhere are not reserved by prefix alone. They reuse only `@peaceroad/markdown-it-footnote-here/note-grammar.js`; never activate or import footnote-here numbering, tokens, IDs, renderers, or locale runtime.
 - Local references are candidate inline tokens until the figure plan resolves them inside the owning table or its adjacent caption. Repeated-reference IDs follow rendered source order, including pre-captions. Scope-outside references render their original marker. Invalid explicit groups stay visible and must not fall through to ordinary footnote definitions.
+- Let markdown-it balance brackets in silent inline probes. Keep local note markers in link labels and image descriptions as text. Test ordinary references on both sides for consecutive IDs and matching backlinks with both footnote-here orders.
 - Successful annotations use dedicated token types even though they render as `<p>`, preventing later semantic-container rules from claiming the same paragraphs. Keep integration tests for both semantic-container and footnote-here installation orders.
 - Child order is target, local notes, then a post-caption; annotations follow the target/local notes when there is no post-caption and follow caption content inside a post `figcaption`. Caption-only output remains unchanged.
 - `env.figureNotesDiagnostics` is render-local, reused-env safe, and silent by default. IDs and backlinks for referenced local notes are document-unique but independent from normal footnote sequences.
@@ -149,7 +150,7 @@
 - The pure integration subpath is covered independently by `test/test-caption-numbering-api.js` (`npm run test:numbering-api`), including branding/freeze, non-mutation, scope boundaries, mapless headings, malformed nested-container fail-closed behavior, counter series, and the number codec.
 - Keep image-only layout, attrs and rejection cases in core fixtures. Run `npm run test:images` for `test/test-images.js` coverage of subfigures, caption items, link targets, render reuse, and interactions with other core rules.
 - Dedicated examples cover slide class overrides and label class mirroring.
-- `npm test` aggregates the core, image, embed, renderer-numbering, numbering-API, notes, and documentation-example suites. Additional dependency-focused checks run from repository-controlled paths through `npm run test:p-captions`. `npm run test:all` includes those checks too.
+- `npm test` includes core, images, embeds, renderer numbering, numbering API, notes, documentation examples and `test:attrs`. Test one attrs implementation per parser, both orders, and the same host without figure. Check filtered output and make sure `styleProcess` cannot restore rejected attributes. Additional dependency-focused checks run from repository-controlled paths through `npm run test:p-captions`. `npm run test:all` includes those checks too.
 - Advanced-numbering tests cover all scope catalog forms, ambiguous inline-token boundaries, heading levels/nesting, repeat continue/reset, explicit scoped synchronization, shared figure/listing samp sequences, parsed frontmatter auto/document and separator overrides, fixed env overrides, frontmatter adapters, render reuse, and pre-mutation failure behavior.
 - Option/integration tests cover strict aliases and validation, invalid-first/retry and duplicate-use sentinel behavior, native fences and pre/code/samp token blocks, shared `図` / `リスト` series, raw/known/unknown video paths, captionless no-op counters, formatting options, and remove/except decision-mark filtering.
 - markdown-it 15 compatibility tests must import constructors from the public package root rather than `markdown-it/lib/*`, preserve reference-image metadata through figure rebuilding, and cover both installation orders with `@peaceroad/markdown-it-renderer-image` because its core transform runs after `replacements`.

@@ -25,8 +25,9 @@ Optional companion plugins:
   for image width/height rendering.
 - [`@peaceroad/markdown-it-renderer-fence`](https://www.npmjs.com/package/@peaceroad/markdown-it-renderer-fence)
   when terminal fences should render as `<pre><samp>`.
-- [`markdown-it-attrs`](https://www.npmjs.com/package/markdown-it-attrs)
-  for broader attribute syntax.
+- [`@peaceroad/markdown-it-attrs`](https://www.npmjs.com/package/@peaceroad/markdown-it-attrs)
+  or [`markdown-it-attrs`](https://www.npmjs.com/package/markdown-it-attrs)
+  for broader attribute syntax. Register one per parser, in either order with this plugin.
 
 ## Quick start
 
@@ -157,25 +158,27 @@ Markdown:
 ~~~md {test id="readme-samp" setup="renderer-fence"}
 Terminal. Current directory.
 
-```samp
+```samp {#pwd .session}
 $ pwd
 /home/user
 ```
 ~~~
 
-With `@peaceroad/markdown-it-renderer-fence`, the representative output is:
+With `@peaceroad/markdown-it-renderer-fence` 0.11.0, the ID and class on the
+fence apply to the entire `pre` block by default.
 
 ```html {test id="readme-samp"}
 <figure class="f-pre-samp">
 <figcaption><span class="f-pre-samp-label">Terminal<span class="f-pre-samp-label-joint">.</span></span> Current directory.</figcaption>
-<pre><samp>$ pwd
+<pre class="session" id="pwd"><samp>$ pwd
 /home/user
 </samp></pre>
 </figure>
 ```
 
-The figure wrapper and caption classification do not depend on that optional
-renderer; it is used here to show the semantic `<samp>` element.
+The optional renderer supplies `samp`. Figure wrapping and caption recognition
+also work without it. See [fence attributes](docs/reference.md#code-block)
+for the 0.10.0 placement and the interaction with attrs plugins.
 
 ### Video
 

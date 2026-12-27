@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import mdit from 'markdown-it'
-import mditAttrs from 'markdown-it-attrs'
+import mditAttrs from './attrs.js'
 import mditFootnoteHere from '@peaceroad/markdown-it-footnote-here'
 import mditSemanticContainer from '@peaceroad/markdown-it-hr-sandwiched-semantic-container'
 import mditFigureWithPCaption from '../index.js'
@@ -292,6 +292,31 @@ const readRenderFixtures = (url) => {
     assert.match(output, /f-local-note-ref/)
     assert.match(output, /class="fn-noteref"/)
     assert.match(output, /class="fn"/)
+  }
+}
+
+{
+  const source = [
+    'Table. [link [^tn-a]](url) before[^tn-a]',
+    '',
+    markdownTable('![alt [^tn-a]][pic] <a href="url">raw [^tn-a]</a> after[^tn-a]'),
+    '',
+    '[^tn-a]: Local.',
+    '',
+    '[pic]: image.png',
+  ].join('\n')
+  for (const md of [createMd(), createMd({}, [mditFootnoteHere]), createMd({}, [], [mditFootnoteHere])]) {
+    md.set({ html: true })
+    const env = {}
+    const html = md.render(source, env)
+    assert.ok(html.includes('<a href="url">link [^tn-a]</a>'))
+    assert.ok(html.includes('<img src="image.png" alt="alt [^tn-a]">'))
+    assert.ok(html.includes('<a href="url">raw [^tn-a]</a>'))
+    assert.match(html, /before<a [^>]*id="table-local-1-ref-1-1"/)
+    assert.match(html, /after<a [^>]*id="table-local-1-ref-1-2"/)
+    assert.equal(html.match(/class="f-local-note-backlink"/g)?.length, 2)
+    assert.equal(env.figureNotesDiagnostics, undefined)
+    assert.equal(md.render(source, env), html)
   }
 }
 

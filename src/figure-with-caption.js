@@ -102,28 +102,6 @@ const normalizePreferredLanguages = (value, availableLanguages) => {
   }
   return languages
 }
-const prioritizeLanguages = (languages, preferredLanguages) => {
-  if (!Array.isArray(languages) || languages.length === 0) return []
-  if (typeof preferredLanguages === 'string') {
-    if (!preferredLanguages || languages.indexOf(preferredLanguages) === -1) return languages
-    if (languages[0] === preferredLanguages) return languages
-    const prioritized = [preferredLanguages]
-    for (let i = 0; i < languages.length; i++) {
-      appendAvailableLanguage(prioritized, languages[i], languages)
-    }
-    return prioritized
-  }
-  if (!Array.isArray(preferredLanguages) || preferredLanguages.length === 0) return languages
-  const prioritized = []
-  for (let i = 0; i < preferredLanguages.length; i++) {
-    appendAvailableLanguage(prioritized, preferredLanguages[i], languages)
-  }
-  if (prioritized.length === 0) return languages
-  for (let i = 0; i < languages.length; i++) {
-    appendAvailableLanguage(prioritized, languages[i], languages)
-  }
-  return prioritized
-}
 const isAsciiAlphaCode = (code) => {
   return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)
 }
@@ -186,49 +164,24 @@ const detectDocumentPrimaryLanguage = (src, availableLanguages) => {
   if (asciiAlphaCount === 0) return 'ja'
   return japaneseCount * 2 >= asciiAlphaCount ? 'ja' : ''
 }
+// p-captions appends the remaining active languages in catalog order.
 const resolvePreferredLanguagesForState = (state, opt) => {
-  const availableLanguages = (
-    opt &&
-    opt.markRegState &&
-    Array.isArray(opt.markRegState.languages)
-  ) ? opt.markRegState.languages : []
-  if (availableLanguages.length === 0) return []
+  const available = opt.markRegState.languages
+  const env = state.env
+  const locale = normalizeLanguageCode(env?.locale)
+  if (available.includes(locale)) return [locale]
 
-  const baseLanguages = availableLanguages
-  const env = state && state.env ? state.env : null
+  const locales = normalizePreferredLanguages(env?.preferredLocales, available)
+  if (locales.length) return locales
+  if (opt.preferredLanguages) return opt.preferredLanguages
 
-  const envLocale = normalizeLanguageCode(env && env.locale)
-  if (envLocale && baseLanguages.indexOf(envLocale) !== -1) {
-    return prioritizeLanguages(baseLanguages, envLocale)
-  }
+  const preferred = normalizePreferredLanguages(env?.preferredLanguages, available)
+  if (preferred.length) return preferred
+  const legacy = normalizeLanguageCode(env && (env.preferredLanguage || env.lang || env.language))
+  if (available.includes(legacy)) return [legacy]
 
-  const envPreferredLocales = normalizePreferredLanguages(env && env.preferredLocales, baseLanguages)
-  if (envPreferredLocales.length > 0) {
-    return prioritizeLanguages(baseLanguages, envPreferredLocales)
-  }
-
-  const explicitPreferred = opt && Array.isArray(opt.preferredLanguages)
-    ? opt.preferredLanguages
-    : []
-  if (explicitPreferred.length > 0) {
-    return prioritizeLanguages(baseLanguages, explicitPreferred)
-  }
-
-  const envPreferred = normalizePreferredLanguages(env && env.preferredLanguages, baseLanguages)
-  if (envPreferred.length > 0) {
-    return prioritizeLanguages(baseLanguages, envPreferred)
-  }
-
-  const envLanguage = normalizeLanguageCode(env && (env.preferredLanguage || env.lang || env.language))
-  if (envLanguage && baseLanguages.indexOf(envLanguage) !== -1) {
-    return prioritizeLanguages(baseLanguages, envLanguage)
-  }
-
-  const detectedLanguage = detectDocumentPrimaryLanguage(state && state.src ? state.src : '', baseLanguages)
-  if (detectedLanguage) {
-    return prioritizeLanguages(baseLanguages, detectedLanguage)
-  }
-  return baseLanguages
+  const detected = detectDocumentPrimaryLanguage(state.src, available)
+  return detected ? [detected] : null
 }
 const needsPreferredLanguagesResolution = (opt) => {
   if (!opt || !opt.markRegState || !Array.isArray(opt.markRegState.languages)) return false
@@ -244,13 +197,6 @@ const buildClassPrefix = (normalized) => normalized ? normalized + '-' : ''
 const normalizeClassOptionWithFallback = (value, fallbackValue) => {
   const normalized = normalizeOptionalClassName(value)
   return normalized || fallbackValue
-}
-const resolveLabelPrefixMarkerPair = (markers) => {
-  if (!markers || markers.length === 0) return { prev: [], next: [] }
-  if (markers.length === 1) {
-    return { prev: [markers[0]], next: [markers[0]] }
-  }
-  return { prev: [markers[0]], next: [markers[1]] }
 }
 const getLabelPrefixMarkerMatch = (inlineToken, markerReg) => {
   if (!markerReg || !inlineToken || inlineToken.type !== 'inline') return null
@@ -291,6 +237,9 @@ const splitImageAttrParts = (raw) => {
       current += ch
       continue
     }
+    // Only one group is supported here. Never turn a second group
+    // or intervening prose into part of an attribute name.
+    if (ch === '{' || ch === '}') return null
     if (ch === ' ') {
       if (current) {
         parts.push(current)
@@ -474,15 +423,6 @@ const getFallbackStringLabelJoint = (label) => {
   return asciiLabelReg.test(label) ? '. ' : '　'
 }
 
-const buildCaptionWithFallback = (text, fallbackOption, markRegState, preferredLanguages) => {
-  if (typeof fallbackOption === 'string') {
-    const label = fallbackOption.trim()
-    return label + getFallbackStringLabelJoint(label) + text
-  }
-  const defaults = getGeneratedLabelDefaults('img', text, markRegState, preferredLanguages)
-  return defaults?.label ? defaults.label + (defaults.joint || '') + (defaults.space || '') + text : ''
-}
-
 const resolveCaptionPreferredLanguages = (captionState, opt) => {
   const renderState = captionState.preferredLanguageState
   if (!renderState) return captionState.preferredLanguages
@@ -491,7 +431,7 @@ const resolveCaptionPreferredLanguages = (captionState, opt) => {
   return captionState.preferredLanguages
 }
 
-const validateFallbackCaptionLabelOption = (optionName, fallbackOption, markRegState) => {
+const normalizeFallbackCaptionLabel = (optionName, fallbackOption, matchOptions) => {
   if (
     fallbackOption !== undefined &&
     fallbackOption !== null &&
@@ -501,15 +441,14 @@ const validateFallbackCaptionLabelOption = (optionName, fallbackOption, markRegS
   ) {
     throw new TypeError(`${optionName} must be false, true, a string label, or null.`)
   }
-  if (typeof fallbackOption !== 'string') return
-  const sampleCaption = buildCaptionWithFallback('caption', fallbackOption, markRegState, null)
-  const analysis = analyzeCaptionStart(sampleCaption, {
-    markRegState,
-    preferredMark: 'img',
-  })
+  if (typeof fallbackOption !== 'string') return fallbackOption
+  const label = fallbackOption.trim()
+  const prefix = label + getFallbackStringLabelJoint(label)
+  const analysis = analyzeCaptionStart(prefix + 'caption', matchOptions)
   if (!analysis || analysis.mark !== 'img' || analysis.kind !== 'caption') {
     throw new Error(`${optionName} must be a string label recognized as an image caption by p7d-markdown-it-p-captions: ${fallbackOption}`)
   }
+  return prefix
 }
 
 // markdown-it has already unescaped the title attribute. Recover its original
@@ -607,11 +546,14 @@ const resolveImageCaption = (value, source, raw, opt, captionState) => {
   if (!captionState) return null
   const fallback = source === 'alt' ? opt.autoAltCaption : opt.autoTitleCaption
   if (!fallback) return null
-  const languages = fallback === true
-    ? resolveCaptionPreferredLanguages(captionState, opt)
-    : captionState.preferredLanguages
-  const generated = buildCaptionWithFallback(text, fallback, opt.markRegState, languages)
-  return generated ? { text: generated, source, raw, label: null } : null
+  let prefix = fallback
+  if (fallback === true) {
+    const languages = resolveCaptionPreferredLanguages(captionState, opt)
+    const defaults = getGeneratedLabelDefaults('img', text, opt.markRegState, languages)
+    if (!defaults?.label) return null
+    prefix = defaults.label + defaults.joint + defaults.space
+  }
+  return { text: prefix + text, source, raw, label: null }
 }
 
 const getAutoCaptionFromImage = (image, opt, captionState) => {
@@ -638,58 +580,36 @@ const consumeAutoCaptionSource = (image, source) => {
 
 const cleanCaptionTokenAttrs = (token, captionName, opt) => {
   if (!captionName || !token.attrs || !opt) return
-  const prefix = opt.captionClassPrefix || ''
-  const targetClass = prefix + captionName
-  if (!targetClass) return
-  const cleanCaptionRegCache = opt.cleanCaptionRegCache
-  let reg = cleanCaptionRegCache && cleanCaptionRegCache.get(targetClass)
-  if (!reg) {
-    reg = new RegExp('(?:^|\\s)' + escapeRegExp(targetClass) + '(?=\\s|$)', 'g')
-    if (cleanCaptionRegCache) {
-      cleanCaptionRegCache.set(targetClass, reg)
-    }
-  }
+  const targetClass = opt.figureClassPrefix + captionName
   for (let i = token.attrs.length - 1; i >= 0; i--) {
-    if (token.attrs[i][0] === 'class') {
-      const classValue = token.attrs[i][1] || ''
-      if (!classValue || classValue.indexOf(targetClass) === -1) continue
-      const cleaned = classValue.replace(reg, '').replace(/\s+/g, ' ').trim()
-      if (cleaned) {
-        token.attrs[i][1] = cleaned
-      } else {
-        token.attrs.splice(i, 1)
-      }
+    if (token.attrs[i][0] !== 'class') continue
+    const value = token.attrs[i][1]
+    // Most captions have only the class added by p-captions.
+    if (value === targetClass) {
+      token.attrs.splice(i, 1)
+      continue
     }
+    if (!value || !value.includes(targetClass)) continue
+    let reg = opt.cleanCaptionRegCache.get(targetClass)
+    if (!reg) {
+      reg = new RegExp('(?:^|\\s)' + escapeRegExp(targetClass) + '(?=\\s|$)', 'g')
+      opt.cleanCaptionRegCache.set(targetClass, reg)
+    }
+    const cleaned = value.replace(reg, '').replace(/\s+/g, ' ').trim()
+    if (cleaned) token.attrs[i][1] = cleaned
+    else token.attrs.splice(i, 1)
   }
 }
 
-const resolveFigureClassName = (checkTokenTagName, sp, opt) => {
-  const prefix = opt.figureClassPrefix || ''
-  let className = prefix + checkTokenTagName
-  if (opt.allIframeTypeFigureClassName === '') {
-    if (sp.isVideoIframe) {
-      className = prefix + 'video'
-    }
-    if (sp.isIframeTypeBlockquote) {
-      className = opt.figureClassThatWrapsIframeTypeBlockquote
-    }
-  } else {
-    if (checkTokenTagName === 'iframe' || sp.isIframeTypeBlockquote) {
-      className = opt.allIframeTypeFigureClassName
-    }
+const resolveFigureClassName = (tagName, context, opt) => {
+  if (opt.allIframeTypeFigureClassName && (tagName === 'iframe' || context.isIframeTypeBlockquote)) {
+    return opt.allIframeTypeFigureClassName
   }
-  return className
-}
-
-const applyCaptionDrivenFigureClass = (caption, sp, opt, decision) => {
-  if (!sp) return
-  const figureClassForSlides = opt.figureClassThatWrapsSlides
-  if (!figureClassForSlides) return
-  const detectedMark = (decision && decision.mark) || (caption && caption.name) || ''
-  if (detectedMark !== 'slide') return
-  if (opt.allIframeTypeFigureClassName && sp.figureClassName === opt.allIframeTypeFigureClassName) return
-  if (sp.figureClassName === figureClassForSlides) return
-  sp.figureClassName = figureClassForSlides
+  if (context.captionName === 'slide' && opt.figureClassThatWrapsSlides) {
+    return opt.figureClassThatWrapsSlides
+  }
+  if (context.isIframeTypeBlockquote) return opt.figureClassThatWrapsIframeTypeBlockquote
+  return opt.figureClassPrefix + (context.isVideoIframe ? 'video' : tagName)
 }
 
 const convertCaptionTokens = (
@@ -738,9 +658,9 @@ const findNearestMapInRange = (tokens, start, end, step) => {
 }
 
 const getRangeMap = (tokens, start, end) => {
-  const startMap = getTokenMap(tokens[start]) || findNearestMapInRange(tokens, start, end, 1)
+  const startMap = findNearestMapInRange(tokens, start, end, 1)
   if (!startMap) return null
-  const endMap = getTokenMap(tokens[end]) || findNearestMapInRange(tokens, end, start, -1) || startMap
+  const endMap = start === end ? startMap : findNearestMapInRange(tokens, end, start, -1)
   const startLine = startMap[0]
   const endLine = Math.max(startMap[1], endMap[1])
   return [startLine, endLine]
@@ -774,29 +694,27 @@ const joinTokenAttrs = (token, attrs) => {
   }
 }
 
-const detectCheckTypeOpen = (tokens, token, n, caption, baseType, knownCloseIndex = -1) => {
+const detectCheckTypeOpen = (tokens, token, n, context, baseType, knownCloseIndex) => {
   if (!token || !baseType) return null
   if (n > 1 && tokens[n - 2] && tokens[n - 2].type === 'figure_open') return null
-  const tagName = token.tag
-  caption.name = baseType
+  if (knownCloseIndex === undefined) return null
+  context.captionName = baseType
   if (baseType === 'pre') {
-    if (tokens[n + 1] && tokens[n + 1].tag === 'code') caption.name = 'pre-code'
-    if (tokens[n + 1] && tokens[n + 1].tag === 'samp') caption.name = 'pre-samp'
+    const childTag = tokens[n + 1]?.tag
+    if (childTag === 'code' || childTag === 'samp') context.captionName = 'pre-' + childTag
   }
-  const en = knownCloseIndex
-  if (en < 0) return null
   return {
     type: 'block',
-    tagName,
-    en,
+    tagName: token.tag,
+    en: knownCloseIndex,
   }
 }
 
-const detectFenceToken = (token, n, caption) => {
+const detectFenceToken = (token, n, context) => {
   if (!token || token.type !== 'fence' || token.tag !== 'code' || !token.block) return null
   const useSampTag = sampLangReg.test(token.info)
   const tagName = useSampTag ? 'pre-samp' : 'pre-code'
-  caption.name = tagName
+  context.captionName = tagName
   return {
     type: 'fence',
     tagName,
@@ -815,100 +733,57 @@ const hasLeadingImageChild = (token) => {
     token.children[0].type === 'image')
 }
 
-const detectImageParagraph = (nextToken, n, caption, sp, opt) => {
-  const multipleImagesEnabled = !!opt.multipleImages
-  const styleProcessEnabled = !!opt.styleProcess
-  const allowImageParagraphWithoutCaption = !!opt.imageOnlyParagraphWithoutCaption
-  const children = nextToken.children
-  const imageToken = children[0]
-  const childrenLength = children.length
-  let imageNum = 1
-  let isMultipleImagesHorizontal = true
-  let isMultipleImagesVertical = true
-  let isValid = true
-  let trailingAttrToken = null
-  let nameSuffix = ''
-  caption.name = 'img'
-  if (childrenLength === 1) {
-    return {
-      type: 'image',
-      tagName: 'img',
-      en: n + 2,
-      wrapWithoutCaption: allowImageParagraphWithoutCaption,
-      imageCount: 1,
-      imageToken,
-      inlineToken: nextToken,
-    }
+// Check only on a possible fallback. Both attrs implementations use this
+// core rule and may be registered or disabled after figure setup.
+const canParseImageAttrs = (captionState) => {
+  if (captionState.allowAttrFallback === undefined) {
+    const rules = captionState.coreRuler.__rules__
+    captionState.allowAttrFallback = Array.isArray(rules) &&
+      !rules.some(rule => rule.name === 'curly_attributes' && rule.enabled)
   }
-  if (!multipleImagesEnabled && childrenLength > 2) {
-    return {
-      type: 'image',
-      tagName: 'img',
-      en: n + 2,
-      wrapWithoutCaption: false,
-      canWrap: false,
-      imageToken,
-    }
-  }
-  for (let childIndex = 1; childIndex < childrenLength; childIndex++) {
-    const child = children[childIndex]
-    if (childIndex === childrenLength - 1 && child.type === 'text') {
-      const rawContent = child.content
-      if (styleProcessEnabled && rawContent && rawContent.indexOf('{') !== -1 && rawContent.indexOf('}') !== -1) {
-        const imageAttrs = rawContent.match(imageAttrsReg)
-        if (imageAttrs) {
-          const parsedAttrs = parseImageAttrs(imageAttrs[1])
-          if (parsedAttrs) {
-            sp.attrs = parsedAttrs
-            trailingAttrToken = child
-            break
-          }
-        }
-      }
-      if (typeof rawContent === 'string' && rawContent.trim()) {
-        isValid = false
-      }
-      break
-    }
+  return captionState.allowAttrFallback
+}
 
-    if (!multipleImagesEnabled) {
-      isValid = false
+const detectImageParagraph = (nextToken, n, context, opt, captionState) => {
+  const children = nextToken.children
+  if (!opt.multipleImages && children.length > 2) return null
+  let imageNum = 1
+  let horizontal = true
+  let vertical = true
+  let trailingAttrToken = null
+  for (let index = 1; index < children.length; index++) {
+    const child = children[index]
+    if (index === children.length - 1 && child.type === 'text') {
+      const raw = child.content
+      if (typeof raw !== 'string') return null
+      if (!raw.trim()) break
+      if (!opt.styleProcess || !raw.includes('{') || !canParseImageAttrs(captionState)) return null
+      const match = imageAttrsReg.exec(raw)
+      const attrs = match && parseImageAttrs(match[1])
+      if (!attrs) return null
+      context.attrs = attrs
+      trailingAttrToken = child
       break
     }
-    if (child.type === 'image') {
-      imageNum++
-      continue
-    }
-    if (isOnlySpacesText(child)) {
-      isMultipleImagesVertical = false
-      continue
-    }
-    if (child.type === 'softbreak') {
-      isMultipleImagesHorizontal = false
-      continue
-    }
-    isValid = false
-    break
+    if (!opt.multipleImages) return null
+    if (child.type === 'image') imageNum++
+    else if (isOnlySpacesText(child)) vertical = false
+    else if (child.type === 'softbreak') horizontal = false
+    else return null
   }
-  if (isValid && imageNum > 1 && multipleImagesEnabled) {
-    if (isMultipleImagesHorizontal) {
-      nameSuffix = '-horizontal'
-    } else if (isMultipleImagesVertical) {
-      nameSuffix = '-vertical'
-    } else {
-      nameSuffix = '-multiple'
-    }
+
+  context.captionName = 'img'
+  let tagName = 'img'
+  if (imageNum > 1) {
+    tagName += horizontal ? '-horizontal' : vertical ? '-vertical' : '-multiple'
   }
-  const en = n + 2
-  const tagName = 'img' + nameSuffix
   return {
     type: 'image',
     tagName,
-    en,
-    wrapWithoutCaption: isValid && allowImageParagraphWithoutCaption,
-    canWrap: isValid,
+    en: n + 2,
+    wrapWithoutCaption: opt.imageOnlyParagraphWithoutCaption,
     imageCount: imageNum,
-    imageToken,
+    imageToken: children[0],
     inlineToken: nextToken,
     trailingAttrToken,
   }
@@ -973,8 +848,7 @@ const analyzeCaptionAt = (
   tokens,
   index,
   position,
-  caption,
-  sp,
+  context,
   opt,
   captionState,
   lowerBound,
@@ -989,11 +863,7 @@ const analyzeCaptionAt = (
     || inlineToken?.type !== 'inline'
     || closeToken?.type !== 'paragraph_close'
   ) return null
-  const decision = analyzeCaptionParagraph(index, captionState, {
-    captionName: caption.name,
-    isIframeTypeBlockquote: sp.isIframeTypeBlockquote,
-    isVideoIframe: sp.isVideoIframe,
-  }, opt)
+  const decision = analyzeCaptionParagraph(index, captionState, context, opt)
   if (decision) {
     return {
       position,
@@ -1032,8 +902,7 @@ const analyzeAdjacentCaption = (
   tokens,
   targetStart,
   targetEnd,
-  caption,
-  sp,
+  context,
   opt,
   captionState,
   lowerBound,
@@ -1046,8 +915,7 @@ const analyzeAdjacentCaption = (
       tokens,
       previousIndex,
       'prev',
-      caption,
-      sp,
+      context,
       opt,
       captionState,
       lowerBound,
@@ -1059,8 +927,7 @@ const analyzeAdjacentCaption = (
     tokens,
     targetEnd + 1,
     'next',
-    caption,
-    sp,
+    context,
     opt,
     captionState,
     lowerBound,
@@ -1127,7 +994,7 @@ const createFigurePlanTokens = (tokens, plan, annotationMap, opt, TokenConstruct
   const baseLevel = getTokenLevel(tokens[plan.targetStart])
   const childLevel = baseLevel + 1
   const figureStartToken = new TokenConstructor('figure_open', 'figure', 1)
-  figureStartToken.attrSet('class', plan.sp.figureClassName)
+  figureStartToken.attrSet('class', plan.context.figureClassName)
   figureStartToken.block = true
   figureStartToken.level = baseLevel
   if (
@@ -1139,13 +1006,14 @@ const createFigurePlanTokens = (tokens, plan, annotationMap, opt, TokenConstruct
   const figureEndToken = new TokenConstructor('figure_close', 'figure', -1)
   figureEndToken.block = true
   figureEndToken.level = baseLevel
-  const rangeMap = mergeRangeMaps(getPlanBaseMap(tokens, plan), annotationMap)
+  const baseMap = getPlanBaseMap(tokens, plan)
+  const rangeMap = annotationMap ? mergeRangeMaps(baseMap, annotationMap) : baseMap
   if (rangeMap) {
-    figureStartToken.map = [rangeMap[0], rangeMap[1]]
+    figureStartToken.map = rangeMap
     figureEndToken.map = [rangeMap[0], rangeMap[1]]
   }
-  if (plan.caption.name === 'img') {
-    if (opt.styleProcess) joinTokenAttrs(figureStartToken, plan.sp.attrs)
+  if (plan.context.captionName === 'img') {
+    if (opt.styleProcess) joinTokenAttrs(figureStartToken, plan.context.attrs)
     joinTokenAttrs(figureStartToken, tokens[plan.targetStart].attrs)
   }
   plan.figureStartToken = figureStartToken
@@ -1177,7 +1045,7 @@ const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) =>
       applied = applyCaptionParagraph(
         captionAnalysis.decision,
         captionAnalysis.state,
-        plan.sp,
+        plan.context,
         captionState.numberingRuntime,
         opt,
       )
@@ -1267,7 +1135,7 @@ const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) =>
       captionAnalysis.inlineToken,
       captionAnalysis.closeToken,
       getTokenLevel(tokens[plan.targetStart]),
-      plan.caption.name,
+      plan.context.captionName,
       opt,
     )
     if (captionIsNext) {
@@ -1402,25 +1270,11 @@ const collectFigurePlansInRange = (
     const containerType = getFigureCaptionScopeNestedContainerType(token)
     if (containerType && containerType !== 'blockquote') {
       const closeIndex = getBalancedCloseIndex(tokens, closeIndexState, n)
-      if (closeIndex === undefined || closeIndex >= end) {
-        collectFigurePlansInRange(
-          tokens,
-          n + 1,
-          end,
-          owner,
-          closeIndexState,
-          opt,
-          TokenConstructor,
-          captionState,
-          applyOrder,
-          false,
-        )
-        return
-      }
+      const nestedEnd = closeIndex === undefined || closeIndex >= end ? end : closeIndex
       collectFigurePlansInRange(
         tokens,
         n + 1,
-        closeIndex,
+        nestedEnd,
         owner,
         closeIndexState,
         opt,
@@ -1429,13 +1283,13 @@ const collectFigurePlansInRange = (
         applyOrder,
         false,
       )
-      n = closeIndex + 1
+      n = nestedEnd + 1
       continue
     }
 
     const tokenType = token?.type
     const blockType = CHECK_TYPE_TOKEN_MAP[tokenType]
-    const imageInlineToken = tokenType === 'paragraph_open' ? tokens[n + 1] : null
+    const imageInlineToken = tokenType === 'paragraph_open' && token.hidden !== true ? tokens[n + 1] : null
     const isCandidateToken = !!(
       (imageInlineToken && hasLeadingImageChild(imageInlineToken))
       || tokenType === 'html_block'
@@ -1447,37 +1301,24 @@ const collectFigurePlansInRange = (
       continue
     }
 
-    const caption = { name: '' }
-    const sp = { figureClassName: '' }
-    if (captionState.numberingRuntime) {
-      sp.numbering = captionState.numberingScopeState
-        ? captionState.numberingScopeState.currentContext
-        : opt.unscopedNumberingContext
-    }
+    const context = { captionName: '', figureClassName: '' }
     let detection = null
     if (tokenType === 'paragraph_open') {
       if (tokens[n + 2]?.type === 'paragraph_close') {
-        detection = detectImageParagraph(imageInlineToken, n, caption, sp, opt)
+        detection = detectImageParagraph(imageInlineToken, n, context, opt, captionState)
       }
     } else if (tokenType === 'html_block') {
       detection = detectHtmlFigureCandidate(tokens, token, n, opt.htmlWrapWithoutCaption, captionState.sourceLength)
       if (detection) {
-        caption.name = detection.tagName
-        if (detection.isVideoIframe) sp.isVideoIframe = true
-        if (detection.isIframeTypeBlockquote) sp.isIframeTypeBlockquote = true
+        context.captionName = detection.tagName
+        if (detection.isVideoIframe) context.isVideoIframe = true
+        if (detection.isIframeTypeBlockquote) context.isIframeTypeBlockquote = true
       }
     } else if (tokenType === 'fence') {
-      detection = detectFenceToken(token, n, caption)
+      detection = detectFenceToken(token, n, context)
     } else if (blockType) {
       const knownCloseIndex = getBalancedCloseIndex(tokens, closeIndexState, n)
-      detection = detectCheckTypeOpen(
-        tokens,
-        token,
-        n,
-        caption,
-        blockType,
-        knownCloseIndex === undefined ? -1 : knownCloseIndex,
-      )
+      detection = detectCheckTypeOpen(tokens, token, n, context, blockType, knownCloseIndex)
     }
 
     if (!detection || detection.en >= end) {
@@ -1506,25 +1347,6 @@ const collectFigurePlansInRange = (
 
     const targetStart = n
     const targetSourceEnd = detection.en
-    if (detection.canWrap === false || (detection.type === 'image' && token.hidden === true)) {
-      if (containerType === 'blockquote') {
-        collectFigurePlansInRange(
-          tokens,
-          targetStart + 1,
-          targetSourceEnd,
-          owner,
-          closeIndexState,
-          opt,
-          TokenConstructor,
-          captionState,
-          applyOrder,
-          false,
-        )
-      }
-      n = targetSourceEnd + 1
-      continue
-    }
-
     if (detection.isIframeTypeBlockquote && !opt.keepEmbedScriptsInPlace) {
       const transform = detection.transform
       const completeContent = transform?.type === 'merge-blockquote-script'
@@ -1579,8 +1401,7 @@ const collectFigurePlansInRange = (
       tokens,
       targetStart,
       captionTargetEnd,
-      caption,
-      sp,
+      context,
       opt,
       captionState,
       start,
@@ -1634,9 +1455,15 @@ const collectFigurePlansInRange = (
       continue
     }
 
-    if (captionAnalysis?.decision) caption.name = captionAnalysis.decision.mark
-    sp.figureClassName = resolveFigureClassName(detection.tagName, sp, opt)
-    if (captionAnalysis) applyCaptionDrivenFigureClass(caption, sp, opt, captionAnalysis.decision)
+    if (captionAnalysis?.decision) {
+      context.captionName = captionAnalysis.decision.mark
+      if (opt.captionNumberingPolicy) {
+        // Capture this caption's scope before the planner reaches later headings.
+        context.numbering = captionState.numberingScopeState?.currentContext ?? opt.unscopedNumberingContext
+        captionState.numberingRuntime ||= createCaptionNumberingRuntime(opt.captionNumberingPolicy, { env: captionState.env })
+      }
+    }
+    context.figureClassName = resolveFigureClassName(detection.tagName, context, opt)
 
     const sourceStart = captionAnalysis?.position === 'prev' && !captionAnalysis.autoCaption
       ? captionAnalysis.start
@@ -1658,8 +1485,7 @@ const collectFigurePlansInRange = (
       targetStart,
       targetOutputEnd,
       detection,
-      caption,
-      sp,
+      context,
       captionAnalysis,
       localNotesDecision,
       annotationDecisions,
@@ -1692,10 +1518,7 @@ const collectFigurePlansInRange = (
 }
 
 const figureWithCaption = (state, opt) => {
-  const numberingRuntime = opt.captionNumberingPolicy
-    ? createCaptionNumberingRuntime(opt.captionNumberingPolicy, { env: state.env })
-    : null
-  const numberingScopeState = numberingRuntime
+  const numberingScopeState = opt.captionNumberingPolicy
     ? createFigureCaptionScopeRuntime(
       state,
       opt.normalizedAutoLabelNumberPolicy,
@@ -1705,13 +1528,14 @@ const figureWithCaption = (state, opt) => {
   const captionState = {
     tokens: state.tokens,
     sourceLength: state.src.length,
+    coreRuler: state.md.core.ruler,
     unescape: state.md.utils.unescapeAll,
     Token: state.Token,
     preferredLanguages: opt.preferredLanguages,
-    numberingRuntime,
+    env: state.env,
+    numberingRuntime: null,
     numberingScopeState,
   }
-  if (opt.notes.referencedLocalNotes) captionState.env = state.env
   if (opt.shouldResolvePreferredLanguages) captionState.preferredLanguageState = state
 
   const closeIndexState = {}
@@ -1812,8 +1636,6 @@ const mditFigureWithPCaption = (md, option) => {
   }
   const hasExplicitAutoLabelNumberSets = hasOwnOption(option, 'autoLabelNumberSets')
   const hasExplicitImageOnlyParagraphWithoutCaption = hasOwnOption(option, 'imageOnlyParagraphWithoutCaption')
-  const hasExplicitFigureClassThatWrapsIframeTypeBlockquote = hasOwnOption(option, 'figureClassThatWrapsIframeTypeBlockquote')
-  const hasExplicitFigureClassThatWrapsSlides = hasOwnOption(option, 'figureClassThatWrapsSlides')
   const hasExplicitLabelClassFollowsFigure = hasOwnOption(option, 'labelClassFollowsFigure')
   if (option) Object.assign(opt, option)
   opt.multipleImageCaptions = normalizeMultipleImageCaptions(opt.multipleImageCaptions)
@@ -1846,8 +1668,8 @@ const mditFigureWithPCaption = (md, option) => {
   opt.preferredLanguages = normalizePreferredLanguages(opt.preferredLanguages, opt.markRegState.languages)
   if (opt.preferredLanguages.length === 0) opt.preferredLanguages = null
   opt.shouldResolvePreferredLanguages = needsPreferredLanguagesResolution(opt)
-  validateFallbackCaptionLabelOption('autoAltCaption', opt.autoAltCaption, opt.markRegState)
-  validateFallbackCaptionLabelOption('autoTitleCaption', opt.autoTitleCaption, opt.markRegState)
+  opt.autoAltCaption = normalizeFallbackCaptionLabel('autoAltCaption', opt.autoAltCaption, opt.imageCaptionMatch)
+  opt.autoTitleCaption = normalizeFallbackCaptionLabel('autoTitleCaption', opt.autoTitleCaption, opt.imageCaptionMatch)
   opt.htmlWrapWithoutCaption = {
     iframe: !!opt.iframeWithoutCaption,
     video: !!opt.videoWithoutCaption,
@@ -1862,39 +1684,27 @@ const mditFigureWithPCaption = (md, option) => {
   configureNumbering(opt, requestedAutoLabelNumberSets)
   const classPrefix = buildClassPrefix(opt.classPrefix)
   opt.figureClassPrefix = classPrefix
-  opt.captionClassPrefix = classPrefix
   opt.notesCatalog = opt.notes.enabled
     ? createNotesCatalog(opt.markRegState.languages)
     : null
-  const defaultIframeTypeBlockquoteClass = classPrefix + 'img'
-  const defaultSlideFigureClass = classPrefix + 'slide'
-  if (!hasExplicitFigureClassThatWrapsIframeTypeBlockquote) {
-    opt.figureClassThatWrapsIframeTypeBlockquote = defaultIframeTypeBlockquoteClass
-  } else {
-    opt.figureClassThatWrapsIframeTypeBlockquote = normalizeClassOptionWithFallback(
-      opt.figureClassThatWrapsIframeTypeBlockquote,
-      defaultIframeTypeBlockquoteClass,
-    )
-  }
-  if (!hasExplicitFigureClassThatWrapsSlides) {
-    opt.figureClassThatWrapsSlides = defaultSlideFigureClass
-  } else {
-    opt.figureClassThatWrapsSlides = normalizeClassOptionWithFallback(
-      opt.figureClassThatWrapsSlides,
-      defaultSlideFigureClass,
-    )
-  }
-  const markerList = normalizeLabelPrefixMarkers(opt.labelPrefixMarker)
-  opt.labelPrefixMarkerReg = buildLabelPrefixMarkerRegFromMarkers(markerList)
+  opt.figureClassThatWrapsIframeTypeBlockquote = normalizeClassOptionWithFallback(
+    opt.figureClassThatWrapsIframeTypeBlockquote,
+    classPrefix + 'img',
+  )
+  opt.figureClassThatWrapsSlides = normalizeClassOptionWithFallback(
+    opt.figureClassThatWrapsSlides,
+    classPrefix + 'slide',
+  )
   opt.cleanCaptionRegCache = new Map()
-  if (opt.allowLabelPrefixMarkerWithoutLabel === true) {
-    const markerPair = resolveLabelPrefixMarkerPair(markerList)
-    opt.labelPrefixMarkerWithoutLabelPrevReg = buildLabelPrefixMarkerRegFromMarkers(markerPair.prev)
-    opt.labelPrefixMarkerWithoutLabelNextReg = buildLabelPrefixMarkerRegFromMarkers(markerPair.next)
-  } else {
-    opt.labelPrefixMarkerWithoutLabelPrevReg = null
-    opt.labelPrefixMarkerWithoutLabelNextReg = null
-  }
+  const markers = opt.allowLabelPrefixMarkerWithoutLabel === true
+    ? normalizeLabelPrefixMarkers(opt.labelPrefixMarker)
+    : []
+  opt.labelPrefixMarkerWithoutLabelPrevReg = markers.length
+    ? buildLabelPrefixMarkerRegFromMarkers([markers[0]])
+    : null
+  opt.labelPrefixMarkerWithoutLabelNextReg = markers.length > 1
+    ? buildLabelPrefixMarkerRegFromMarkers([markers[1]])
+    : opt.labelPrefixMarkerWithoutLabelPrevReg
 
   if (opt.notes.referencedLocalNotes) {
     registerReferencedLocalNotes(md, opt.notesCatalog, classPrefix)
