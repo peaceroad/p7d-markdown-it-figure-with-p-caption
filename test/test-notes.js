@@ -155,13 +155,18 @@ const readRenderFixtures = (url) => {
 
 {
   const md = createMd()
-  const tokens = md.parse('![x](a.png)\n\nFigure. Caption\n\nSource: Dataset\n', {})
-  const figureOpen = tokens.find((token) => token.type === 'figure_open')
-  const captionOpen = tokens.find((token) => token.type === 'figcaption_open')
-  const annotationOpen = tokens.find((token) => token.type === 'figure_annotation_open')
-  assert.equal(captionOpen.level, figureOpen.level + 1)
-  assert.equal(annotationOpen.level, captionOpen.level + 1)
-  assert.deepEqual(figureOpen.map, [0, 5])
+  for (const [source, endLine] of [
+    ['![x](a.png)\n\nFigure. Caption\n\nSource: Dataset\n', 5],
+    ['| A |\n| - |\n\nTable. Caption\n\nSource: Dataset\n', 6],
+  ]) {
+    const tokens = md.parse(source, {})
+    const figureOpen = tokens.find((token) => token.type === 'figure_open')
+    const captionOpen = tokens.find((token) => token.type === 'figcaption_open')
+    const annotationOpen = tokens.find((token) => token.type === 'figure_annotation_open')
+    assert.equal(captionOpen.level, figureOpen.level + 1)
+    assert.equal(annotationOpen.level, captionOpen.level + 1)
+    assert.deepEqual(figureOpen.map, [0, endLine])
+  }
 }
 
 {

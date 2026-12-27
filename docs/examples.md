@@ -16,6 +16,8 @@ containing `...` remain illustrative and intentionally omit the test metadata.
 
 - [Conversion examples](#conversion-examples)
   - [Default before/after caption detection](#default-beforeafter-caption-paragraph-detection)
+  - [Fence captions in lists](#fence-captions-in-lists)
+  - [Shell scripts and terminal output](#shell-scripts-and-terminal-output)
   - [Auto alt/title detection](#auto-alttitle-detection)
   - [Multiple images](#multiple-images)
   - [Image groups and links](#image-groups-and-links)
@@ -221,6 +223,73 @@ Slide. A Speaker Deck.
 <iframe src="https://speakerdeck.com/player/XXXXXXXXXXX" width="640" height="360" frameborder="0" allowfullscreen></iframe>
 </figure>
 ~~~
+
+### Fence captions in lists
+
+To put a caption after a fenced block in a list item, leave a blank line
+after the closing fence. Indent the caption to the same column as the fence.
+
+```md {test id="docs-list-fence-caption"}
+- ~~~js
+  run()
+  ~~~
+
+  Code. Example
+```
+
+```html {test id="docs-list-fence-caption"}
+<ul>
+<li>
+<figure class="f-pre-code">
+<pre><code class="language-js">run()
+</code></pre>
+<figcaption><span class="f-pre-code-label">Code<span class="f-pre-code-label-joint">.</span></span> Example</figcaption>
+</figure>
+</li>
+</ul>
+```
+
+Without the blank line, this list is tight. The text stays in the list item
+and consumes no caption number.
+
+```md {test id="docs-list-fence-tight"}
+- ~~~js
+  run()
+  ~~~
+  Code. Example
+```
+
+```html {test id="docs-list-fence-tight"}
+<ul>
+<li>
+<pre><code class="language-js">run()
+</code></pre>
+Code. Example</li>
+</ul>
+```
+
+### Shell scripts and terminal output
+
+With [renderer-fence 0.12.0 or later](reference.md#code-block), use
+`shell {code}` to show a script. The language class stays on `code`.
+For the corresponding terminal transcript, see
+[the Bash example with `{samp}`](../README.md#terminalsamp-block).
+
+```md {test id="docs-shell-script" setup="renderer-fence"}
+Code. Current directory.
+
+~~~shell {code}
+pwd
+~~~
+```
+
+```html {test id="docs-shell-script"}
+<figure class="f-pre-code">
+<figcaption><span class="f-pre-code-label">Code<span class="f-pre-code-label-joint">.</span></span> Current directory.</figcaption>
+<pre><code class="language-shell">pwd
+</code></pre>
+</figure>
+```
 
 ### Auto alt/title detection
 

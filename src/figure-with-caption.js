@@ -666,17 +666,12 @@ const getRangeMap = (tokens, start, end) => {
   return [startLine, endLine]
 }
 
-const getTokenLevel = (token, fallback = 0) => {
-  return token && typeof token.level === 'number' ? token.level : fallback
-}
+const getTokenLevel = (token) => typeof token?.level === 'number' ? token.level : 0
 
-const adjustTokenLevels = (tokens, start, end, delta) => {
-  if (!delta) return
+const nestTokenRange = (tokens, start, end) => {
   for (let i = start; i <= end; i++) {
     const token = tokens[i]
-    if (token && typeof token.level === 'number') {
-      token.level += delta
-    }
+    if (typeof token?.level === 'number') token.level++
   }
 }
 
@@ -710,18 +705,12 @@ const detectCheckTypeOpen = (tokens, token, n, context, baseType, knownCloseInde
   }
 }
 
-const detectFenceToken = (token, n, context) => {
-  if (!token || token.type !== 'fence' || token.tag !== 'code' || !token.block) return null
-  const useSampTag = sampLangReg.test(token.info)
-  const tagName = useSampTag ? 'pre-samp' : 'pre-code'
-  context.captionName = tagName
-  return {
-    type: 'fence',
-    tagName,
-    en: n,
-    token,
-    useSampTag,
-  }
+const resolveFenceCaptionName = (token, fenceRule) => {
+  // The original token tells the renderer which attrs groups were consumed.
+  // Older renderers keep the language-only caption convention.
+  const tag = fenceRule?.resolveTag?.(token)
+  if (tag === 'code') return 'pre-code'
+  return tag === 'samp' || sampLangReg.test(token.info) ? 'pre-samp' : 'pre-code'
 }
 
 const hasLeadingImageChild = (token) => {
@@ -839,49 +828,38 @@ const buildBalancedCloseIndex = (tokens) => {
   return closeByOpen
 }
 
-const getBalancedCloseIndex = (tokens, state, openIndex) => {
-  state.closeByOpen ||= buildBalancedCloseIndex(tokens)
+const getBalancedCloseIndex = (state, openIndex) => {
+  state.closeByOpen ||= buildBalancedCloseIndex(state.tokens)
   return state.closeByOpen.get(openIndex)
 }
 
-const analyzeCaptionAt = (
-  tokens,
-  index,
-  position,
-  context,
-  opt,
-  captionState,
-  lowerBound,
-  upperBound,
-) => {
-  if (index < lowerBound || index + 2 >= upperBound) return null
+const analyzeCaptionAt = (index, position, detection, context, opt, captionState) => {
+  const { tokens } = captionState
   const openToken = tokens[index]
+  if (openToken?.type !== 'paragraph_open' || openToken.hidden) return null
   const inlineToken = tokens[index + 1]
   const closeToken = tokens[index + 2]
   if (
-    openToken?.type !== 'paragraph_open'
-    || inlineToken?.type !== 'inline'
-    || closeToken?.type !== 'paragraph_close'
+    inlineToken?.type !== 'inline' || inlineToken.hidden
+    || closeToken?.type !== 'paragraph_close' || closeToken.hidden
+    || tokens[index - 1]?.type === 'list_item_open'
   ) return null
-  const decision = analyzeCaptionParagraph(index, captionState, context, opt)
-  if (decision) {
-    return {
-      position,
-      start: index,
-      end: index + 2,
-      openToken,
-      inlineToken,
-      closeToken,
-      decision,
-      state: captionState,
-    }
+
+  // Both sides share one lookup, only after a paragraph qualifies.
+  if (detection.type === 'fence' && !detection.tagName) {
+    detection.tagName = resolveFenceCaptionName(tokens[detection.en], captionState.rendererRules.fence)
+    context.captionName = detection.tagName
   }
-  const markerReg = position === 'prev'
-    ? opt.labelPrefixMarkerWithoutLabelPrevReg
-    : opt.labelPrefixMarkerWithoutLabelNextReg
-  if (!markerReg) return null
-  const markerMatch = getLabelPrefixMarkerMatch(inlineToken, markerReg)
-  if (!markerMatch) return null
+  const decision = analyzeCaptionParagraph(index, captionState, context, opt)
+  let markerMatch = null
+  if (!decision) {
+    const markerReg = position === 'prev'
+      ? opt.labelPrefixMarkerWithoutLabelPrevReg
+      : opt.labelPrefixMarkerWithoutLabelNextReg
+    if (!markerReg) return null
+    markerMatch = getLabelPrefixMarkerMatch(inlineToken, markerReg)
+    if (!markerMatch) return null
+  }
   return {
     position,
     start: index,
@@ -889,6 +867,8 @@ const analyzeCaptionAt = (
     openToken,
     inlineToken,
     closeToken,
+    decision,
+    state: captionState,
     markerMatch,
   }
 }
@@ -899,7 +879,7 @@ const getLastPlanEnd = (owner) => {
 }
 
 const analyzeAdjacentCaption = (
-  tokens,
+  detection,
   targetStart,
   targetEnd,
   context,
@@ -910,29 +890,12 @@ const analyzeAdjacentCaption = (
   owner,
 ) => {
   const previousIndex = targetStart - 3
-  if (previousIndex > getLastPlanEnd(owner)) {
-    const previous = analyzeCaptionAt(
-      tokens,
-      previousIndex,
-      'prev',
-      context,
-      opt,
-      captionState,
-      lowerBound,
-      upperBound,
-    )
+  if (previousIndex >= lowerBound && previousIndex > getLastPlanEnd(owner)) {
+    const previous = analyzeCaptionAt(previousIndex, 'prev', detection, context, opt, captionState)
     if (previous) return previous
   }
-  return analyzeCaptionAt(
-    tokens,
-    targetEnd + 1,
-    'next',
-    context,
-    opt,
-    captionState,
-    lowerBound,
-    upperBound,
-  )
+  if (targetEnd + 3 >= upperBound) return null
+  return analyzeCaptionAt(targetEnd + 1, 'next', detection, context, opt, captionState)
 }
 
 const createAutoCaptionAnalysis = (detection, opt, captionState) => {
@@ -965,8 +928,7 @@ const mergeRangeMaps = (left, right) => {
 }
 
 const getPlanBaseMap = (tokens, plan) => {
-  const targetEnd = plan.detection.type === 'html' ? plan.detection.en : plan.targetOutputEnd
-  let map = getRangeMap(tokens, plan.targetStart, targetEnd)
+  let map = getRangeMap(tokens, plan.targetStart, plan.detection.en)
   if (plan.localNotesDecision) {
     const localNotesMap = plan.preparedLocalNotes
       ? getTokenMap(plan.preparedLocalNotes.open)
@@ -979,13 +941,20 @@ const getPlanBaseMap = (tokens, plan) => {
   return map
 }
 
-const getAnnotationMap = (tokens, decisions) => {
+const prepareAnnotations = (tokens, plan, TokenConstructor, classPrefix) => {
+  if (!plan.annotationDecisions) return null
+  // Annotations belong to the figure unless they share a trailing caption.
+  const parentLevel = getTokenLevel(tokens[plan.targetStart]) + (plan.captionAnalysis?.position === 'next' ? 1 : 0)
   let map = null
-  for (let index = 0; index < decisions.length; index++) {
-    map = mergeRangeMaps(
-      map,
-      getRangeMap(tokens, decisions[index].start, decisions[index].end),
-    )
+  for (const decision of plan.annotationDecisions) {
+    if (!applyAnnotationDecision(decision, TokenConstructor, classPrefix)) {
+      throw new Error('Figure annotation decision became stale before token rebuild')
+    }
+    decision.open.level = parentLevel + 1
+    decision.inline.level = parentLevel + 2
+    decision.close.level = parentLevel + 1
+    const range = getRangeMap(tokens, decision.start, decision.end)
+    map = map ? mergeRangeMaps(map, range) : range
   }
   return map
 }
@@ -1024,20 +993,8 @@ const createFigurePlanTokens = (tokens, plan, annotationMap, opt, TokenConstruct
   }
 }
 
-const adjustPreparedLocalNotesLevels = (tokens, prepared, delta) => {
-  if (!prepared || !delta) return
-  prepared.open.level += delta
-  prepared.close.level += delta
-  adjustTokenLevels(tokens, prepared.start, prepared.end, delta)
-}
-
-const setAnnotationLevels = (decision, parentLevel) => {
-  decision.open.level = parentLevel + 1
-  decision.inline.level = parentLevel + 2
-  decision.close.level = parentLevel + 1
-}
-
-const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) => {
+const prepareFigurePlan = (plan, opt, captionState) => {
+  const { tokens, Token } = captionState
   const captionAnalysis = plan.captionAnalysis
   if (captionAnalysis) {
     let applied = false
@@ -1060,15 +1017,15 @@ const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) =>
 
   if (plan.detection.type === 'html') {
     plan.targetOutputEnd = prepareHtmlFigureTransform(plan.detection, tokens[plan.targetStart])
-  } else if (plan.detection.useSampTag) {
-    plan.detection.token.tag = 'samp'
+  } else if (plan.detection.type === 'fence' && plan.detection.tagName === 'pre-samp') {
+    tokens[plan.targetStart].tag = 'samp'
   }
 
   if (plan.localNotesDecision?.kind === 'unreferenced-local-notes') {
     plan.preparedLocalNotes = prepareUnreferencedLocalNotesDecision(
       tokens,
       plan.localNotesDecision,
-      TokenConstructor,
+      Token,
       opt.figureClassPrefix,
     )
     if (!plan.preparedLocalNotes) {
@@ -1090,43 +1047,12 @@ const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) =>
     )
   }
 
-  for (let index = 0; index < plan.annotationDecisions.length; index++) {
-    if (!applyAnnotationDecision(
-      plan.annotationDecisions[index],
-      TokenConstructor,
-      opt.figureClassPrefix,
-    )) {
-      throw new Error('Figure annotation decision became stale before token rebuild')
-    }
-  }
+  const annotationMap = prepareAnnotations(tokens, plan, Token, opt.figureClassPrefix)
+  createFigurePlanTokens(tokens, plan, annotationMap, opt, Token)
 
-  const annotationMap = getAnnotationMap(tokens, plan.annotationDecisions)
-  createFigurePlanTokens(tokens, plan, annotationMap, opt, TokenConstructor)
-
-  if (plan.detection.type !== 'image') {
-    adjustTokenLevels(tokens, plan.targetStart, plan.targetOutputEnd, 1)
-  }
-  if (plan.preparedLocalNotes) {
-    adjustPreparedLocalNotesLevels(tokens, plan.preparedLocalNotes, 1)
-  } else if (plan.localNotesDecision) {
-    adjustTokenLevels(
-      tokens,
-      plan.localNotesDecision.start,
-      plan.localNotesDecision.end,
-      1,
-    )
-  }
-
-  const captionIsNext = captionAnalysis?.position === 'next'
-  if (!captionIsNext) {
-    for (let index = 0; index < plan.annotationDecisions.length; index++) {
-      adjustTokenLevels(
-        tokens,
-        plan.annotationDecisions[index].start,
-        plan.annotationDecisions[index].end,
-        1,
-      )
-    }
+  if (plan.detection.type !== 'image') nestTokenRange(tokens, plan.targetStart, plan.targetOutputEnd)
+  if (plan.localNotesDecision && !plan.preparedLocalNotes) {
+    nestTokenRange(tokens, plan.localNotesDecision.start, plan.localNotesDecision.end)
   }
 
   if (captionAnalysis) {
@@ -1134,22 +1060,14 @@ const prepareFigurePlan = (tokens, plan, opt, TokenConstructor, captionState) =>
       captionAnalysis.openToken,
       captionAnalysis.inlineToken,
       captionAnalysis.closeToken,
-      getTokenLevel(tokens[plan.targetStart]),
+      plan.figureStartToken.level,
       plan.context.captionName,
       opt,
     )
-    if (captionIsNext) {
-      const captionLevel = captionAnalysis.openToken.level
-      for (let index = 0; index < plan.annotationDecisions.length; index++) {
-        setAnnotationLevels(plan.annotationDecisions[index], captionLevel)
-      }
-      if (annotationMap) {
-        const captionMap = mergeRangeMaps(getTokenMap(captionAnalysis.openToken), annotationMap)
-        if (captionMap) {
-          captionAnalysis.openToken.map = [captionMap[0], captionMap[1]]
-          captionAnalysis.closeToken.map = [captionMap[0], captionMap[1]]
-        }
-      }
+    if (captionAnalysis.position === 'next' && annotationMap) {
+      const captionMap = mergeRangeMaps(getTokenMap(captionAnalysis.openToken), annotationMap)
+      captionAnalysis.openToken.map = captionMap
+      captionAnalysis.closeToken.map = [captionMap[0], captionMap[1]]
     }
   }
 }
@@ -1175,12 +1093,6 @@ const emitPlannedRange = (tokens, start, end, plans, output) => {
   if (sourceIndex <= end) pushTokenRange(tokens, sourceIndex, end, output)
 }
 
-const emitAnnotations = (tokens, decisions, output) => {
-  for (let index = 0; index < decisions.length; index++) {
-    pushTokenRange(tokens, decisions[index].start, decisions[index].end, output)
-  }
-}
-
 const emitFigurePlan = (tokens, plan, output) => {
   const captionAnalysis = plan.captionAnalysis
   output.push(plan.figureStartToken, plan.paddingToken)
@@ -1192,14 +1104,10 @@ const emitFigurePlan = (tokens, plan, output) => {
     if (plan.imageOutput) {
       for (const token of plan.imageOutput) output.push(token)
     } else output.push(tokens[plan.targetStart + 1], plan.imageNewlineToken)
+  } else if (plan.children) {
+    emitPlannedRange(tokens, plan.targetStart, plan.targetOutputEnd, plan.children, output)
   } else {
-    emitPlannedRange(
-      tokens,
-      plan.targetStart,
-      plan.targetOutputEnd,
-      plan.children,
-      output,
-    )
+    pushTokenRange(tokens, plan.targetStart, plan.targetOutputEnd, output)
   }
 
   if (plan.preparedLocalNotes) {
@@ -1220,13 +1128,14 @@ const emitFigurePlan = (tokens, plan, output) => {
     )
   }
 
-  if (captionAnalysis?.position === 'next') {
-    output.push(captionAnalysis.openToken, captionAnalysis.inlineToken)
-    emitAnnotations(tokens, plan.annotationDecisions, output)
-    output.push(captionAnalysis.closeToken)
-  } else {
-    emitAnnotations(tokens, plan.annotationDecisions, output)
+  const postCaption = captionAnalysis?.position === 'next'
+  if (postCaption) output.push(captionAnalysis.openToken, captionAnalysis.inlineToken)
+  if (plan.annotationDecisions) {
+    for (const decision of plan.annotationDecisions) {
+      pushTokenRange(tokens, decision.start, decision.end, output)
+    }
   }
+  if (postCaption) output.push(captionAnalysis.closeToken)
   output.push(plan.figureEndToken)
 }
 
@@ -1243,18 +1152,8 @@ const commitPlannedTokens = (tokens, rootPlans, trailingScripts) => {
   tokens.length = output.length
 }
 
-const collectFigurePlansInRange = (
-  tokens,
-  start,
-  end,
-  owner,
-  closeIndexState,
-  opt,
-  TokenConstructor,
-  captionState,
-  applyOrder,
-  isTopLevel,
-) => {
+const collectFigurePlansInRange = (start, end, owner, opt, captionState, applyOrder, isTopLevel) => {
+  const { tokens, Token } = captionState
   const headingScopeState = isTopLevel
     && captionState.numberingScopeState
     && !captionState.numberingScopeState.fixed
@@ -1269,20 +1168,9 @@ const collectFigurePlansInRange = (
     }
     const containerType = getFigureCaptionScopeNestedContainerType(token)
     if (containerType && containerType !== 'blockquote') {
-      const closeIndex = getBalancedCloseIndex(tokens, closeIndexState, n)
+      const closeIndex = getBalancedCloseIndex(captionState, n)
       const nestedEnd = closeIndex === undefined || closeIndex >= end ? end : closeIndex
-      collectFigurePlansInRange(
-        tokens,
-        n + 1,
-        nestedEnd,
-        owner,
-        closeIndexState,
-        opt,
-        TokenConstructor,
-        captionState,
-        applyOrder,
-        false,
-      )
+      collectFigurePlansInRange(n + 1, nestedEnd, owner, opt, captionState, applyOrder, false)
       n = nestedEnd + 1
       continue
     }
@@ -1293,7 +1181,7 @@ const collectFigurePlansInRange = (
     const isCandidateToken = !!(
       (imageInlineToken && hasLeadingImageChild(imageInlineToken))
       || tokenType === 'html_block'
-      || tokenType === 'fence'
+      || (tokenType === 'fence' && token.tag === 'code' && token.block)
       || blockType
     )
     if (!isCandidateToken) {
@@ -1315,28 +1203,17 @@ const collectFigurePlansInRange = (
         if (detection.isIframeTypeBlockquote) context.isIframeTypeBlockquote = true
       }
     } else if (tokenType === 'fence') {
-      detection = detectFenceToken(token, n, context)
+      detection = { type: 'fence', tagName: '', en: n }
     } else if (blockType) {
-      const knownCloseIndex = getBalancedCloseIndex(tokens, closeIndexState, n)
+      const knownCloseIndex = getBalancedCloseIndex(captionState, n)
       detection = detectCheckTypeOpen(tokens, token, n, context, blockType, knownCloseIndex)
     }
 
     if (!detection || detection.en >= end) {
       if (containerType === 'blockquote') {
-        const closeIndex = getBalancedCloseIndex(tokens, closeIndexState, n)
+        const closeIndex = getBalancedCloseIndex(captionState, n)
         const nestedEnd = closeIndex === undefined || closeIndex >= end ? end : closeIndex
-        collectFigurePlansInRange(
-          tokens,
-          n + 1,
-          nestedEnd,
-          owner,
-          closeIndexState,
-          opt,
-          TokenConstructor,
-          captionState,
-          applyOrder,
-          false,
-        )
+        collectFigurePlansInRange(n + 1, nestedEnd, owner, opt, captionState, applyOrder, false)
         if (closeIndex === undefined || closeIndex >= end) return
         n = closeIndex + 1
       } else {
@@ -1387,18 +1264,18 @@ const collectFigurePlansInRange = (
         localNotesDecision = null
       }
     }
-    if (!localNotesDecision && notesTargetType && opt.notes.unreferencedLocalNotes) {
+    if (!localNotesDecision && notesTargetType && opt.notes.unreferencedLocalNotes && sidecarIndex < end) {
       localNotesDecision = analyzeUnreferencedLocalNotesAt(
         tokens,
         sidecarIndex,
         notesTargetType,
         opt.notesCatalog,
       )
+      if (localNotesDecision && localNotesDecision.end >= end) localNotesDecision = null
     }
-    if (localNotesDecision && localNotesDecision.end >= end) localNotesDecision = null
     const captionTargetEnd = localNotesDecision ? localNotesDecision.end : targetSourceEnd
     let captionAnalysis = analyzeAdjacentCaption(
-      tokens,
+      detection,
       targetStart,
       captionTargetEnd,
       context,
@@ -1408,22 +1285,22 @@ const collectFigurePlansInRange = (
       end,
       owner,
     )
-    let annotationStart = captionTargetEnd + 1
-    if (captionAnalysis?.position === 'next') annotationStart = captionAnalysis.end + 1
-    const annotationDecisions = []
+    let sourceEnd = captionAnalysis?.position === 'next' ? captionAnalysis.end : captionTargetEnd
+    let annotationDecisions = null
     if (notesTargetType && opt.notes.annotations) {
-      let annotationDecision = analyzeAnnotationAt(tokens, annotationStart, opt.notesCatalog)
-      while (annotationDecision && annotationDecision.end < end) {
-        annotationDecisions.push(annotationDecision)
-        annotationStart = annotationDecision.end + 1
-        annotationDecision = analyzeAnnotationAt(tokens, annotationStart, opt.notesCatalog)
+      while (sourceEnd + 1 < end) {
+        const decision = analyzeAnnotationAt(tokens, sourceEnd + 1, opt.notesCatalog)
+        if (!decision || decision.end >= end) break
+        annotationDecisions ||= []
+        annotationDecisions.push(decision)
+        sourceEnd = decision.end
       }
     }
 
     if (!captionAnalysis && detection.type === 'image' && opt.autoCaptionDetection) {
       captionAnalysis = createAutoCaptionAnalysis(detection, opt, captionState)
     }
-    if (!captionAnalysis && !localNotesDecision && !annotationDecisions.length && !detection.wrapWithoutCaption) {
+    if (!captionAnalysis && !localNotesDecision && !annotationDecisions && !detection.wrapWithoutCaption) {
       if (detection.type === 'html' && (detection.transform || detection.scriptCollection)) {
         const htmlPlan = {
           kind: 'html-only',
@@ -1438,18 +1315,7 @@ const collectFigurePlansInRange = (
         }
       }
       if (containerType === 'blockquote') {
-        collectFigurePlansInRange(
-          tokens,
-          targetStart + 1,
-          targetSourceEnd,
-          owner,
-          closeIndexState,
-          opt,
-          TokenConstructor,
-          captionState,
-          applyOrder,
-          false,
-        )
+        collectFigurePlansInRange(targetStart + 1, targetSourceEnd, owner, opt, captionState, applyOrder, false)
       }
       n = targetSourceEnd + 1
       continue
@@ -1468,50 +1334,29 @@ const collectFigurePlansInRange = (
     const sourceStart = captionAnalysis?.position === 'prev' && !captionAnalysis.autoCaption
       ? captionAnalysis.start
       : targetStart
-    let sourceEnd = targetSourceEnd
-    if (localNotesDecision) sourceEnd = localNotesDecision.end
-    if (captionAnalysis?.position === 'next') sourceEnd = captionAnalysis.end
-    if (annotationDecisions.length > 0) {
-      sourceEnd = annotationDecisions[annotationDecisions.length - 1].end
-    }
-    const targetOutputEnd = detection.type === 'html'
-      && detection.transform?.type === 'merge-blockquote-script'
-      ? targetStart
-      : targetSourceEnd
     const plan = {
       kind: 'figure',
       sourceStart,
       sourceEnd,
       targetStart,
-      targetOutputEnd,
+      targetOutputEnd: targetSourceEnd,
       detection,
       context,
       captionAnalysis,
       localNotesDecision,
       annotationDecisions,
-      children: [],
+      children: containerType === 'blockquote' ? [] : null,
     }
     if (opt.multipleImageCaptions?.nested && opt.autoCaptionDetection &&
         detection.imageCount > 1 &&
         captionAnalysis && !captionAnalysis.autoCaption) {
       const first = getAutoCaptionFromImage(detection.imageToken, opt, null)
-      if (first) plan.subfigures = analyzeImageGroup(detection, first, opt, TokenConstructor, true)?.items
+      if (first) plan.subfigures = analyzeImageGroup(detection, first, opt, Token, true)?.items
     }
     owner.children.push(plan)
     applyOrder.push(plan)
     if (containerType === 'blockquote') {
-      collectFigurePlansInRange(
-        tokens,
-        targetStart + 1,
-        targetSourceEnd,
-        plan,
-        closeIndexState,
-        opt,
-        TokenConstructor,
-        captionState,
-        applyOrder,
-        false,
-      )
+      collectFigurePlansInRange(targetStart + 1, targetSourceEnd, plan, opt, captionState, applyOrder, false)
     }
     n = sourceEnd + 1
   }
@@ -1529,6 +1374,7 @@ const figureWithCaption = (state, opt) => {
     tokens: state.tokens,
     sourceLength: state.src.length,
     coreRuler: state.md.core.ruler,
+    rendererRules: state.md.renderer.rules,
     unescape: state.md.utils.unescapeAll,
     Token: state.Token,
     preferredLanguages: opt.preferredLanguages,
@@ -1538,27 +1384,15 @@ const figureWithCaption = (state, opt) => {
   }
   if (opt.shouldResolvePreferredLanguages) captionState.preferredLanguageState = state
 
-  const closeIndexState = {}
   const root = { children: [] }
   const applyOrder = []
   // All decisions use the unchanged source index space. Structural output is
   // emitted only after every semantic mutation has been validated and applied.
-  collectFigurePlansInRange(
-    state.tokens,
-    0,
-    state.tokens.length,
-    root,
-    closeIndexState,
-    opt,
-    state.Token,
-    captionState,
-    applyOrder,
-    true,
-  )
+  collectFigurePlansInRange(0, state.tokens.length, root, opt, captionState, applyOrder, true)
   for (let index = 0; index < applyOrder.length; index++) {
     const plan = applyOrder[index]
     if (plan.kind === 'figure') {
-      prepareFigurePlan(state.tokens, plan, opt, state.Token, captionState)
+      prepareFigurePlan(plan, opt, captionState)
       if (plan.detection.type === 'image') prepareImageContent(state, plan, opt)
     } else {
       plan.outputEnd = prepareHtmlFigureTransform(plan.detection, state.tokens[plan.sourceStart])

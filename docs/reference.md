@@ -56,7 +56,7 @@ Calling `.use(mditFigureWithPCaption)` more than once on the same markdown-it in
   - `f-img-multiple` for mixed layouts.
 - By default automatic detection inspects only the first image in the paragraph. If it yields a caption, the entire figure reuses that caption while later images keep their own `alt`/`title`.
 - Paragraphs that contain only images also convert when they appear inside loose lists (leave blank lines between items), blockquotes, or description lists.
-- Caption detection intentionally skips paragraphs that are the first block inside a list item (`list_item_open` immediately before the paragraph). In practice, `- Figure. ...` followed by an image in the same item is treated as plain text unless you insert another block first.
+- A paragraph at the start of a list item stays plain text, even with a caption marker such as `▼`. To put a caption before an image in a list, place another block before the caption and separate the blocks with blank lines.
 - A media candidate that ultimately cannot be wrapped (for example, an image paragraph with trailing prose) no longer causes an adjacent caption paragraph to be decorated as a side effect. This is an intentional correctness fix from 0.19.0; valid figures retain the existing output.
 
 ### Experimental image options
@@ -176,10 +176,48 @@ for (const { line, src, code } of report.figureImageDiagnostics ?? []) {
 ### Code block
 
 - Captions labeled `Code. `, `Terminal. `, etc. wrap the fence in `<figure class="f-pre-code">` / `<figure class="f-pre-samp">`.
+- In a list item, leave a blank line between the closing fence and its caption. In a tight list, the paragraph stays plain text and does not advance the counter. See [both list examples](examples.md#fence-captions-in-lists).
 - If `roleDocExample: true`, these figures add `role="doc-example"`.
 
-The active fence renderer controls attribute placement. With
-`@peaceroad/markdown-it-renderer-fence` 0.11.0, a fence such as
+By default, `samp`, `shell` and `console` take terminal captions. Other
+languages take code captions.
+
+Starting in 0.25.0, this plugin uses the active fence renderer’s
+`resolveTag(token)` to select the caption type, figure class and
+[numbering mark](numbering.md#automatic-numbering) before highlighting.
+`@peaceroad/markdown-it-renderer-fence` provides this method from 0.12.0
+onward. When upgrading, check the labels on fences with an explicit tag
+or a custom `sampLang` setting.
+
+- For a `bash {samp}` transcript, change any `Code.` label to `Terminal.`
+  or `端末：`. The figure gets `f-pre-samp` and `samp` keeps `language-bash`.
+- Use `shell {code}` with `Code.` for a script. The figure gets `f-pre-code`
+  and the `code` element keeps `language-shell`.
+
+To treat plain `bash` fences as transcripts, configure the renderer once.
+The `sampLang` list replaces the default list. Use `bash {code}` for an
+individual script.
+
+```js
+md.use(rendererFence, { sampLang: 'shell,console,bash' })
+```
+
+The renderer also recognizes a language class on a fence with no language
+or just `samp`, using its configured `langPrefix`. For example,
+`{.language-console}` takes a terminal caption with the default settings.
+
+With an attrs plugin, use its configured delimiters and allow `samp` or
+`code` through its filters. Without attrs, use the final `{...}` group.
+A value of `false` or `0` restores the language default. If the final group
+is filtered out, an earlier group cannot supply the override.
+
+The standard renderer, renderer-fence 0.11.x and other renderers without
+`resolveTag` use the language-only caption convention above. With
+`useHighlightPre: true`, a highlighter can keep its own `<pre><code>`
+wrapper even when the caption and counter describe a terminal transcript.
+
+The active fence renderer controls attribute placement. Since
+renderer-fence 0.11.0, a fence such as
 `js {#sample .demo start=7}` gives `pre` the ID `sample` and class `demo`.
 The language class and line numbering stay on `code` or `samp`. A line note
 wrapper stays inside the figure, separate from the caption. Attributes on

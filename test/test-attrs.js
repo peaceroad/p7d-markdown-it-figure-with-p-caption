@@ -21,9 +21,12 @@ assert.match(only.render(caption + '\n\n![](a)'), /Title \{#cap .heading\}/)
 // Fence placement belongs to renderer-fence, independent of the figure and
 // the identically named option on either attrs plugin.
 const checkFenceOwnership = (md, onPre, hasAttrs = true) => {
-  for (const [lang, tag, label] of [['js', 'code', 'Code'], ['console', 'samp', 'Terminal']]) {
+  for (const [lang, tag, label, override = ''] of [
+    ['js', 'code', 'Code'], ['console', 'samp', 'Terminal'],
+    ['bash', 'samp', 'Terminal', 'samp '], ['shell', 'code', 'Code', 'code '],
+  ]) {
     const caption = label + '. Example' + (hasAttrs ? ' {#caption .heading}' : '')
-    const block = '~~~' + lang + ' {#snippet .demo title="Demo block" data-part=one start=7}\nrun & go\n~~~'
+    const block = '~~~' + lang + ' {' + override + '#snippet .demo title="Demo block" data-part=one start=7}\nrun & go\n~~~'
     for (const notes of [false, true]) {
       const target = block + (notes ? '\n~~~notes\n1: Explanation\n~~~' : '')
       const input = tag === 'code' ? caption + '\n\n' + target : target + '\n\n' + caption
@@ -64,6 +67,96 @@ const checkFenceOwnership = (md, onPre, hasAttrs = true) => {
   }
 }
 
+// A mismatched label must stay in the document as an ordinary paragraph.
+const checkFenceCaption = (md, info, kind, tag = kind) => {
+  const terminal = '端末：現在のディレクトリ'
+  const listing = 'Code. Current directory'
+  const block = '~~~' + info + '\n$ pwd\n/work\n~~~'
+  const target = md.render(block)
+  assert.ok(target.includes('<' + tag + ' '), info)
+  const valid = kind === 'samp' ? terminal : listing
+  const invalid = kind === 'samp' ? listing : terminal
+  const html = md.render(valid + '\n\n' + block)
+  assert.ok(html.startsWith('<figure class="f-pre-' + kind + '">\n<figcaption>'), info)
+  assert.ok(html.endsWith('</figcaption>\n' + target + '</figure>\n'), info)
+  assert.equal(md.render(invalid + '\n\n' + block), '<p>' + invalid + '</p>\n' + target, info)
+}
+
+const checkFenceOverrides = md => {
+  checkFenceCaption(md, 'bash {samp}', 'samp')
+  checkFenceCaption(md, 'shell {code}', 'code')
+  checkFenceCaption(md, 'bash {samp=false}', 'code')
+  checkFenceCaption(md, 'shell {code="0"}', 'samp')
+  checkFenceCaption(md, 'bash {code samp}', 'samp')
+  checkFenceCaption(md, 'shell {samp code}', 'code')
+  checkFenceCaption(md, 'bash {samp code samp}', 'code')
+  checkFenceCaption(md, 'bash {samp SAMP=false}', 'code')
+  checkFenceCaption(md, 'bash {title="example samp output" .samp}', 'code')
+  checkFenceCaption(md, 'bash {samp} {#id}', 'code')
+  checkFenceCaption(md, 'shell{code} {#id}', 'samp')
+  checkFenceCaption(md, 'sh&#101;ll {code=false}', 'samp')
+  checkFenceCaption(md, '{.language-console}', 'samp')
+  checkFenceCaption(md, 'samp {.language-js}', 'code')
+}
+
+const checkNativeFences = md => {
+  checkFenceCaption(md, 'bash {samp}', 'code')
+  checkFenceCaption(md, 'shell {code}', 'samp', 'code')
+}
+
+checkNativeFences(only)
+checkFenceOverrides(new MarkdownIt().use(figure).use(fence))
+
+// Read the active renderer at render time, including after a replacement.
+{
+  const md = new MarkdownIt().use(figure)
+  const standard = md.renderer.rules.fence
+  md.use(fence, { sampLang: 'bash', langPrefix: 'lang-' })
+  checkFenceCaption(md, 'bash', 'samp')
+  checkFenceCaption(md, 'shell', 'code')
+  checkFenceCaption(md, '{.lang-bash}', 'samp')
+  md.renderer.rules.fence = standard
+  checkNativeFences(md)
+}
+
+// Resolve each eligible fence once, even if only the second paragraph matches.
+{
+  const md = new MarkdownIt().use(fence).use(figure)
+  const rule = md.renderer.rules.fence
+  const resolveTag = rule.resolveTag
+  const seen = []
+  rule.resolveTag = token => {
+    seen.push(token)
+    return resolveTag(token)
+  }
+  const block = '~~~js\nx\n~~~'
+  md.parse([block, block, '- ~~~js\n  x\n  ~~~\n  Code. Hidden'].join('\n\n'), {})
+  assert.equal(seen.length, 0)
+  const pair = md.parse([block, 'Code. Shared', block].join('\n\n'), {})
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0], pair.find(t => t.type === 'fence'))
+  const post = md.parse('Code. Wrong\n\n~~~bash {samp}\npwd\n~~~\n\nTerminal. Correct', {})
+  assert.equal(seen.length, 2)
+  assert.equal(seen[1], post.find(t => t.type === 'fence'))
+  assert.ok(post.findIndex(t => t.type === 'figcaption_open') > post.indexOf(seen[1]))
+}
+
+// The highlighter can own the HTML wrapper. Its output does not change
+// the caption mark and it must not be invoked during caption selection.
+{
+  let highlights = 0
+  const md = new MarkdownIt({ highlight: () => {
+    highlights++
+    return '<pre><code>pwd</code></pre>'
+  } }).use(figure).use(fence, { useHighlightPre: true })
+  const tokens = md.parse('Terminal. Directory\n\n~~~bash {samp}\npwd\n~~~', {})
+  assert.equal(highlights, 0)
+  const html = md.renderer.render(tokens, md.options, {})
+  assert.equal(highlights, 1)
+  assert.match(html, /<figure class="f-pre-samp">\n<figcaption>/)
+  assert.match(html, /<pre><code class="language-bash">pwd<\/code><\/pre>/)
+}
+
 for (const onPre of [true, false]) {
   const md = new MarkdownIt().use(figure).use(fence, onPre ? {} : { fenceAttrsOnPre: false })
   checkFenceOwnership(md, onPre, false)
@@ -85,7 +178,30 @@ for (const attrs of [upstream, fork]) {
     checkFenceOwnership(setup({ fenceAttrsOnPre: false }, [fence]), true)
     checkFenceOwnership(setup({ fenceAttrsOnPre: true }, [legacyFence]), false)
 
+    checkFenceOverrides(setup({}, [fence]))
+    const customFence = setup({ allowedAttributes: ['id'] }).use(fence, {
+      highlightRenderer: 'api',
+      customHighlight: { provider: 'custom', getRanges: () => [] },
+      sampLang: 'shell,console,bash',
+    })
+    checkFenceCaption(customFence, 'bash', 'samp')
+    checkFenceCaption(customFence, 'bash {code}', 'samp')
+    checkFenceCaption(customFence, 'bash {code} {.blocked}', 'samp')
+    const allowed = setup({ allowedAttributes: ['samp', 'code'] }).use(fence)
+    checkFenceCaption(allowed, 'bash {samp #ignored}', 'samp')
+    checkFenceCaption(allowed, 'shell {code #ignored}', 'code')
+    const gated = setup({ allowedAttributes: ['id'] }, [fence])
+    checkFenceCaption(gated, 'bash {samp}', 'code')
+    gated.disable('curly_attributes')
+    checkFenceCaption(gated, 'bash {samp}', 'samp')
+    gated.enable('curly_attributes')
+    checkFenceCaption(gated, 'bash {samp}', 'code')
+    const delimited = setup({ leftDelimiter: '[', rightDelimiter: ']' }, [fence])
+    checkFenceCaption(delimited, 'bash [samp]', 'samp')
+    checkFenceCaption(delimited, 'shell [code]', 'code')
+
     const md = setup({})
+    checkNativeFences(md)
     const html = md.render(source)
     const classes = md.render('Figure. Test {#cap .f-img .keep .f-img-label .f-img}\n\n![](a)')
     assert.match(classes, /<figcaption id="cap" class="keep f-img-label">/)
@@ -123,6 +239,10 @@ for (const attrs of [upstream, fork]) {
       assert.match(filtered.render(fallback), /<figure class="f-img">/)
       for (const renderer of [fence, legacyFence]) {
         const listing = setup(filter, [renderer])
+        checkFenceCaption(listing, 'bash {samp}', 'code')
+        checkFenceCaption(listing, 'shell {code}', 'samp')
+        checkFenceCaption(listing, 'bash {samp} {.blocked}', 'code')
+        checkFenceCaption(listing, 'shell{code} {.blocked}', 'samp')
         for (const [lang, label, tag] of [['js', 'Code', 'code'], ['samp', 'Terminal', 'samp']]) {
           const input = label + '. Test {#cap}\n\n~~~' + lang +
             ' {#demo .blocked start=7}\nrun\n~~~\n~~~notes\n1: Explanation\n~~~'

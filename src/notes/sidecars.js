@@ -18,11 +18,14 @@ const getMap = (token) => {
     : null
 }
 
-const getRangeMap = (tokens, start, end) => {
+// Place the existing tokens inside both figure and aside while reading their maps.
+const nestLocalNotes = (tokens, start, end) => {
   let first = null
   let greatestEnd = -1
   for (let i = start; i <= end; i++) {
-    const map = getMap(tokens[i])
+    const token = tokens[i]
+    if (typeof token?.level === 'number') token.level += 2
+    const map = getMap(token)
     if (!map) continue
     if (!first) first = map
     if (map[1] > greatestEnd) greatestEnd = map[1]
@@ -215,17 +218,13 @@ export const prepareUnreferencedLocalNotesDecision = (tokens, decision, Token, c
     )) return null
   }
 
-  const map = getRangeMap(tokens, decision.start, decision.end)
-  const baseLevel = typeof tokens[decision.start]?.level === 'number'
-    ? tokens[decision.start].level
-    : 0
-  const open = createToken(Token, 'figure_local_notes_open', 'aside', 1, baseLevel, map)
+  const first = tokens[decision.start]
+  const asideLevel = typeof first?.level === 'number' ? first.level + 1 : 1
+  const map = nestLocalNotes(tokens, decision.start, decision.end)
+  const open = createToken(Token, 'figure_local_notes_open', 'aside', 1, asideLevel, map)
   open.attrSet('class', `${classPrefix}local-notes ${classPrefix}${decision.targetType}-notes`)
   open.attrSet('aria-label', decision.paragraphs[0].match.baseLabel)
-  const close = createToken(Token, 'figure_local_notes_close', 'aside', -1, baseLevel, map)
-  for (let i = decision.start; i <= decision.end; i++) {
-    if (typeof tokens[i]?.level === 'number') tokens[i].level++
-  }
+  const close = createToken(Token, 'figure_local_notes_close', 'aside', -1, asideLevel, map)
   return {
     start: decision.start,
     end: decision.end,

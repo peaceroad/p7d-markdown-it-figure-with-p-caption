@@ -1,6 +1,7 @@
 import assert from 'assert'
 import mdit from 'markdown-it'
 import mditFrontMatter from 'markdown-it-front-matter'
+import mditRendererFence from '@peaceroad/markdown-it-renderer-fence'
 
 import mdFigureWithPCaption from '../index.js'
 
@@ -133,6 +134,56 @@ runTest('code/samp semantic counter series', () => {
   assert.deepStrictEqual(getNumberedLabels(syntheticPreHtml, 'Code'), ['1'])
   assert.deepStrictEqual(getNumberedLabels(syntheticPreHtml, 'Terminal'), ['1'])
   assert.strictEqual((syntheticPreHtml.match(/<figure class="f-pre">/g) || []).length, 2)
+})
+
+runTest('renderer-fence overrides select the numbered mark before pairing', () => {
+  const md = mdit().use(mdFigureWithPCaption, {
+    autoLabelNumberSets: ['code', 'samp'],
+  }).use(mditRendererFence, { sampLang: 'shell,console,bash' })
+  const source = [
+    '端末：現在のディレクトリ',
+    '~~~bash {samp}\n$ pwd\n/work\n~~~',
+    'Code. Current directory',
+    '~~~shell {code}\npwd\n~~~',
+    '端末：ファイルの一覧',
+    '~~~bash\n$ ls\n~~~',
+    'Code. Unpaired',
+    '~~~bash\n$ ls\n~~~',
+    'Other text.',
+    'Terminal. Next',
+    '~~~console\nx\n~~~',
+    'Code. Next',
+    '~~~bash {code}\ny\n~~~',
+  ].join('\n\n')
+  const html = md.render(source)
+  assert.deepStrictEqual(getNumberedLabels(html, '端末'), ['1', '2'])
+  assert.deepStrictEqual(getNumberedLabels(html, 'Terminal'), ['3'])
+  assert.deepStrictEqual(getNumberedLabels(html, 'Code'), ['1', '2'])
+  assert.ok(html.includes('<p>Code. Unpaired</p>'))
+})
+
+runTest('list paragraphs must be eligible before pairing or numbering', () => {
+  const host = mdit().use(mditRendererFence)
+  const md = mdit().use(mditRendererFence).use(mdFigureWithPCaption, {
+    autoLabelNumberSets: ['code', 'samp'],
+    labelPrefixMarker: ['▼', '▲'],
+    allowLabelPrefixMarkerWithoutLabel: true,
+  })
+  for (const [info, label] of [['js', 'Code'], ['bash {samp}', 'Terminal']]) {
+    const block = '~~~' + info + '\n  run\n  ~~~'
+    const tight = '- ' + block + '\n  ' + label + '. Text'
+    assert.strictEqual(md.render(tight), host.render(tight))
+    const loose = '- ' + block + '\n\n  ' + label + '. Visible'
+    const html = md.render(tight + '\n\n---\n\n' + loose)
+    assert.strictEqual((html.match(/<figcaption>/g) || []).length, 1)
+    assert.deepStrictEqual(getNumberedLabels(html, label), ['1'])
+  }
+  for (const source of [
+    '- ▼First paragraph\n\n  ~~~js\n  run\n  ~~~',
+    '- ~~~js\n  run\n  ~~~\n  ▲Hidden paragraph',
+  ]) {
+    assert.strictEqual(md.render(source), host.render(source))
+  }
 })
 
 runTest('video caption numbering', () => {

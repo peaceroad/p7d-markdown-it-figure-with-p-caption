@@ -24,7 +24,8 @@ Optional companion plugins:
 - [`@peaceroad/markdown-it-renderer-image`](https://www.npmjs.com/package/@peaceroad/markdown-it-renderer-image)
   for image width/height rendering.
 - [`@peaceroad/markdown-it-renderer-fence`](https://www.npmjs.com/package/@peaceroad/markdown-it-renderer-fence)
-  when terminal fences should render as `<pre><samp>`.
+  for `<pre><samp>` output. Use 0.12.0 or later to match captions to custom
+  terminal languages and per-fence overrides.
 - [`@peaceroad/markdown-it-attrs`](https://www.npmjs.com/package/@peaceroad/markdown-it-attrs)
   or [`markdown-it-attrs`](https://www.npmjs.com/package/markdown-it-attrs)
   for broader attribute syntax. Register one per parser, in either order with this plugin.
@@ -151,6 +152,8 @@ HTML:
 </figure>
 ```
 
+For a caption after a fence in a list item, [leave a blank line before the caption](docs/examples.md#fence-captions-in-lists).
+
 ### Terminal/samp block
 
 Markdown:
@@ -158,27 +161,29 @@ Markdown:
 ~~~md {test id="readme-samp" setup="renderer-fence"}
 Terminal. Current directory.
 
-```samp {#pwd .session}
+```bash {samp #pwd .session}
 $ pwd
 /home/user
 ```
 ~~~
 
-With `@peaceroad/markdown-it-renderer-fence` 0.11.0, the ID and class on the
-fence apply to the entire `pre` block by default.
+With `@peaceroad/markdown-it-renderer-fence` 0.12.0, `{samp}` marks a Bash
+transcript. The ID and class apply to `pre` and `language-bash` stays on `samp`.
 
 ```html {test id="readme-samp"}
 <figure class="f-pre-samp">
 <figcaption><span class="f-pre-samp-label">Terminal<span class="f-pre-samp-label-joint">.</span></span> Current directory.</figcaption>
-<pre class="session" id="pwd"><samp>$ pwd
+<pre class="session" id="pwd"><samp class="language-bash">$ pwd
 /home/user
 </samp></pre>
 </figure>
 ```
 
-The optional renderer supplies `samp`. Figure wrapping and caption recognition
-also work without it. See [fence attributes](docs/reference.md#code-block)
-for the 0.10.0 placement and the interaction with attrs plugins.
+For a [shell script](docs/examples.md#shell-scripts-and-terminal-output), use
+`shell {code}` with a `Code.` caption. To treat Bash fences as transcripts
+by default, set `sampLang: 'shell,console,bash'` on renderer-fence.
+See [code blocks](docs/reference.md#code-block) for filters, attribute
+placement and behavior with older renderers.
 
 ### Video
 

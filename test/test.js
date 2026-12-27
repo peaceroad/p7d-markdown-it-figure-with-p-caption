@@ -588,6 +588,22 @@ try {
   assert.strictEqual(tableFigureOpen.level, 0)
   assert.strictEqual(tableFigureClose.level, 0)
   assert.strictEqual(tableOpen.level, 1)
+  for (const tokens of [
+    imageMetadataTokens,
+    tableMetadataTokens,
+    mdTokenMetadata.parse('~~~console\npwd\n~~~\n\nTerminal. Directory', {}),
+    mdTokenMetadata.parse('Source. Outer\n\n> Code. Inner\n>\n> ~~~js\n> x\n> ~~~', {}),
+    mdTokenMetadata.parse('Video. Caption\n\n<iframe src="https://www.youtube.com/embed/a"></iframe>', {}),
+  ]) {
+    assert.ok(tokens.some(token => token.type === 'figcaption_open'))
+    let level = 0
+    for (const token of tokens) {
+      if (token.nesting < 0) level--
+      assert.strictEqual(token.level, level, token.type)
+      if (token.nesting > 0) level++
+    }
+    assert.strictEqual(level, 0)
+  }
   const invalidMapMd = mdit({ html: true }).use(mdFigureWithPCaption)
   invalidMapMd.core.ruler.before('figure_with_caption', 'invalidate_test_image_maps', (state) => {
     for (const token of state.tokens) {

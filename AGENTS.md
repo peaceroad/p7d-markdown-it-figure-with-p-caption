@@ -11,8 +11,7 @@
 - Repeated `.use(mditFigureWithPCaption)` calls on one markdown-it instance are ignored before later options are validated. Initial setup validates/registers before setting the sentinel, so an invalid first call leaves the instance reusable; use separate instances for different successful option sets.
 - The core rule analyzes the original token array without structural mutation, builds nested figure plans across `blockquote`, `list_item`, and `dd` boundaries, applies validated semantic decisions, then rebuilds the block-token sequence once.
 - Balanced open/close indexes are built lazily only when a block/container candidate needs them. Malformed or unbalanced candidate ranges fail closed.
-- Tight list paragraphs (`token.hidden`) are skipped to avoid invalid HTML.
-- Caption detection (delegated to p-captions) intentionally skips paragraphs that appear immediately after `list_item_open`; first-block captions inside list items are treated as non-captions.
+- Skip hidden paragraphs in tight lists and the first paragraph immediately after `list_item_open` before either label analysis or marker-only fallback. Rejected paragraphs keep their text and consume no number.
 - Reject hidden paragraphs, unsupported image content and incomplete ranges before pairing or consuming captions. A rejected target must leave the original caption tokens in place.
 - Unbalanced block-container token ranges fail closed instead of wrapping a lone open token.
 - When advanced numbering uses heading scopes, only configured top-level headings update the render-local scope state. Recursive container planners inherit that state but do not create nested heading scopes.
@@ -20,7 +19,9 @@
 
 ## 3. Detection Inputs
 - Block tokens: `table_open`, `pre_open`, `blockquote_open` via `detectCheckTypeOpen`.
-- Classify fences as `pre-code` or, for `samp|shell|console`, `pre-samp`. Leave attribute placement to the active renderer. With renderer-fence 0.11, general attributes default to `pre` and language classes stay on `code` or `samp`. The renderer's `fenceAttrsOnPre` controls its own output.
+- During figure planning, call the active fence rule's `resolveTag(token)` (renderer-fence 0.12.0+) only when an adjacent paragraph is eligible and still available. Share the result between both sides of that fence. Pass the original token after attrs so consumed or filtered groups stay consumed. Use `code` / `samp` for caption pairing, wrapper classes and numbering. Leave language settings and tag overrides to the renderer. Never render early or infer renderer installation from a core rule name.
+- Without a resolved tag, keep the language-only fallback for standard and older renderers. `samp`, `shell` and `console` select `pre-samp` and other languages select `pre-code`.
+- Leave attribute placement to the active renderer. Since renderer-fence 0.11.0, general attributes default to `pre` and language classes stay on `code` or `samp`. The renderer's `fenceAttrsOnPre` controls its own output.
 - HTML blocks: `video`, `audio`, `iframe`, `blockquote`, and `div` wrappers that contain an `<iframe>`; tag detection is case-insensitive. Social blockquotes (Twitter/Mastodon/etc.) are treated as iframe-type embeds only when known embed class patterns match.
 - Known video iframe hosts include `www.youtube.com`, `youtube.com`, `www.youtube-nocookie.com`, `youtube-nocookie.com`, and `player.vimeo.com`; known video iframes can be captionlessly wrapped by `videoWithoutCaption`.
 - An unknown iframe can still accept an explicit `Video.` / `動画` caption through the existing iframe caption-mark path. Its wrapper remains `f-iframe`; do not promote it to a known video wrapper based on caption text alone.
@@ -98,6 +99,7 @@
   - paragraph attributes and eligible trailing attributes from image-only paragraphs. Attributes attached directly to `img` stay on that image.
 - Wrapper/class-prefix options are trimmed during setup; whitespace-only overrides fall back to the default class for that option.
 - Caption paragraph attrs remain on the converted `figcaption` token (not moved onto `figure`).
+- Set `figcaption` levels from the enclosing `figure`, before accounting for the extra level of its target. Keep a trailing caption's annotations one level inside it. Test token depth inside nested blockquotes as well as rendered HTML.
 - `figure_open` / `figure_close` inherit `.map` from the wrapped source-line range to improve VS Code click/scroll sync.
 - Wrapper map propagation accepts only non-negative safe-integer source ranges; malformed third-party maps are ignored instead of being copied onto synthetic figure tokens.
 - Preserve the original target-token references and treat upstream `token.meta` as opaque. In particular, markdown-it 15 reference images may carry a null-prototype `meta` object with `meta.label`; figure planning/rebuilding must not clone it into a plain object or discard it.
@@ -150,6 +152,7 @@
 - The pure integration subpath is covered independently by `test/test-caption-numbering-api.js` (`npm run test:numbering-api`), including branding/freeze, non-mutation, scope boundaries, mapless headings, malformed nested-container fail-closed behavior, counter series, and the number codec.
 - Keep image-only layout, attrs and rejection cases in core fixtures. Run `npm run test:images` for `test/test-images.js` coverage of subfigures, caption items, link targets, render reuse, and interactions with other core rules.
 - Dedicated examples cover slide class overrides and label class mirroring.
+- Test custom `sampLang` and `langPrefix`, both per-fence overrides, filtered groups, renderer replacement, highlighter-owned wrappers and independent code/terminal counters. Keep renderer-fence optional at runtime.
 - `npm test` includes core, images, embeds, renderer numbering, numbering API, notes, documentation examples and `test:attrs`. Test one attrs implementation per parser, both orders, and the same host without figure. Check filtered output and make sure `styleProcess` cannot restore rejected attributes. Additional dependency-focused checks run from repository-controlled paths through `npm run test:p-captions`. `npm run test:all` includes those checks too.
 - Advanced-numbering tests cover all scope catalog forms, ambiguous inline-token boundaries, heading levels/nesting, repeat continue/reset, explicit scoped synchronization, shared figure/listing samp sequences, parsed frontmatter auto/document and separator overrides, fixed env overrides, frontmatter adapters, render reuse, and pre-mutation failure behavior.
 - Option/integration tests cover strict aliases and validation, invalid-first/retry and duplicate-use sentinel behavior, native fences and pre/code/samp token blocks, shared `図` / `リスト` series, raw/known/unknown video paths, captionless no-op counters, formatting options, and remove/except decision-mark filtering.
